@@ -1,0 +1,18 @@
+# 构建上下文裁剪：只保留运行镜像真正需要的文件。
+# 注意：Docker 默认读取「构建上下文根目录」的 .dockerignore；
+# 本文件与 deploy/Dockerfile.dockerignore 内容一致，后者在 BuildKit 下随 -f deploy/Dockerfile 生效。
+.git
+.gitignore
+.data
+.qa
+node_modules
+docs
+deploy
+scripts/*
+!scripts/seed.mjs
+README.md
+部署.md
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

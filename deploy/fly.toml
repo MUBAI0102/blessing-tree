@@ -1,0 +1,59 @@
+# 圣诞树 · Fly.io 部署配置（首选方案）
+#
+# Free 计划：$0/月，含每月 $5 用量额度；需要一张 Visa/MasterCard 做身份验证（不超额不扣费）。
+# 这台机器 shared-cpu-1x/256MB ≈ $2.19/月 + 1GB 卷 ≈ $0.15/月 + 少量流量，20 天远低于 $5。
+#
+# 首次部署（在仓库根目录执行）：
+#   cp deploy/fly.toml ./fly.toml          # flyctl 默认读根目录 fly.toml
+#   fly launch --no-deploy                  # 识别 Dockerfile，创建 app（app 名要改唯一）
+#   fly volumes create tree_data -r sin -s 1
+#   fly secrets set SECRET="$(openssl rand -hex 32)" ADMIN_KEY="换成长密钥" \
+#                   SITE_TITLE="平安夜 · 愿望树" HOST_NAME="你的名字"
+#   fly deploy
+#   fly open /api/health                    # 应返回 {"ok":true,...}
+#
+# 之后改代码重新部署：fly deploy
+# 看日志：fly logs      改机器规格：fly scale vm shared-cpu-1x --memory 512
+# 说明：Free 计划不强制休眠，所以树时刻在线；数据写在 /data 的 1GB 持久卷里，重启/重部署不丢。
+# 如果不想绑卡，见 deploy/render.yaml + Upstash 的备选方案。
+
+app = "xmas-tree"
+primary_region = "sin" # 新加坡；东京用 "nrt"，延迟再低一点但流量略贵
+
+[build]
+  dockerfile = "deploy/Dockerfile"
+
+[env]
+  PORT = "8787"
+  DATA_DIR = "/data"
+  PUBLIC_DIR = "/app/public"
+  NODE_ENV = "production"
+  # 以下按需覆盖（也可以 fly secrets set）：
+  # SITE_TITLE = "平安夜 · 愿望树"
+  # HOST_NAME = "小粉"
+  # LIGHT_AT = "2026-12-24T20:00:00+08:00"
+  # ALLOW_AFTER_LIGHT = "0"
+
+[http_service]
+  internal_port = 8787
+  force_https = true
+  # Free 计划不要求休眠：保持常驻，微信里第一次打开也不用等冷启动
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"
+
+[[mounts]]
+  source = "tree_data"
+  destination = "/data"
+
+[checks.health]
+  type = "http"
+  port = 8787
+  path = "/api/health"
+  interval = "30s"
+  timeout = "5s"
+  grace_period = "10s"

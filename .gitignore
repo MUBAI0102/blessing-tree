@@ -1,0 +1,7 @@
+.data/
+.qa/
+.demo/
+.edge-profile/
+node_modules/
+*.log
+.DS_Store

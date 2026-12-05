@@ -1,0 +1,44 @@
+# 圣诞树 · Render Blueprint（备选方案：不绑卡，但要自备域名 + Upstash）
+#
+# 用法：把本文件复制到仓库根目录并改名为 render.yaml，
+#       在 Render 控制台 New → Blueprint → 选择这个仓库即可。
+#       Render 免费 Web Service 无持久磁盘 → 必须配 Upstash，否则每次重启/重新部署数据会丢。
+#       两种存储二选一：本地 JSON（有磁盘时）或 Upstash（无磁盘时，本项目默认支持）。
+#
+# 重要（2026-12 实测）：Render 默认域名 *.onrender.com 在中国大陆 DNS 解析失败，
+#       微信里直接发链接会打不开。必须先绑定自己的域名（域名约 ¥30/年，可走 Cloudflare 免费 DNS），
+#       再把自定义域名发给朋友。详见 deploy/PLATFORMS.md。
+#
+# Upstash 免费版（无需信用卡）：250MB 数据 / 每月 50 万条命令 / 10GB 流量，
+#       足够这个 20 天的小站。创建后把 REST URL 与 TOKEN 填到下面的 UPSTASH_* 环境变量。
+services:
+  - type: web
+    name: xmas-tree
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./deploy/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PORT
+        value: 8787
+      - key: NODE_ENV
+        value: production
+      # 建议在控制台里生成随机值，不要写死在仓库里
+      - key: SECRET
+        sync: false
+      - key: ADMIN_KEY
+        sync: false
+      - key: SITE_TITLE
+        value: 平安夜 · 愿望树
+      - key: HOST_NAME
+        value: ""
+      - key: LIGHT_AT
+        value: 2026-12-24T20:00:00+08:00
+      # 持久化：Render 免费档没有磁盘，用 Upstash 存整棵树
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
