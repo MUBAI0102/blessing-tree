@@ -49,7 +49,7 @@ const SEED_COUNT = 15;
 const OWNER_WISH = '愿这棵树上的每个祝福都被看见。';
 const OWNER_NAME = '小粉';
 
-/* 预热的 15 条祝福：走真实 POST /api/wish（每 cid 最多 3 条 → 5 个 cid × 3 条）。
+/* 预热的 15 条祝福：走真实 POST /api/wish（每个 cid 只能挂 1 条 → 15 个 cid × 1 条）。
  * 这些文字必须足够独特，才能用来断言「点亮前 DOM / API 原始 JSON 里不出现」。 */
 const SEED_WISHES = [
   '愿今年冬天，想见的人都能见到。',
@@ -412,6 +412,12 @@ async function installTimelineProbe() {
       if (state === 'hidden') mark.hiddenSeen = true;
     };
     document.addEventListener('visibilitychange', noteVisibility);
+    const recordWall = (wall) => {
+      if (wall && !wall.hidden && mark.wallAt === null) {
+        mark.wallAt = performance.now();
+        mark.bodyAtWall = document.body ? document.body.className : '';
+      }
+    };
     const tick = () => {
       try {
         const reveal = document.getElementById('reveal');
@@ -425,9 +431,16 @@ async function installTimelineProbe() {
           mark.witnessAt = performance.now();
           mark.witnessText = (witness.textContent || '').trim();
         }
-        if (wall && !wall.hidden && mark.wallAt === null) {
-          mark.wallAt = performance.now();
-          mark.bodyAtWall = document.body ? document.body.className : '';
+        if (wall) {
+          // 用 MutationObserver 同步记录「开墙」时刻，比 25ms 轮询更不容易被主线程渲染挤掉
+          if (!mark.wallObserved) {
+            mark.wallObserved = true;
+            new MutationObserver(() => recordWall(wall)).observe(wall, {
+              attributes: true,
+              attributeFilter: ['hidden'],
+            });
+          }
+          recordWall(wall);
         }
       } catch (error) {
         /* ignore */
@@ -487,8 +500,8 @@ function assertPhaseClean(label) {
  * ------------------------------------------------------------------ */
 
 function seedCid(index) {
-  const group = Math.floor(index / 3);
-  return `qaseed${String(group).padStart(2, '0')}${String(index).padStart(2, '0')}0000000000`.slice(0, 32);
+  // 规则「每个 cid 只能挂 1 个祝福」：预热 15 条需要 15 个不同 cid（6 + 2 + 24 = 32 位）
+  return `qaseed${String(index).padStart(2, '0')}${'0'.repeat(24)}`;
 }
 
 async function seedWishes() {
@@ -579,9 +592,12 @@ async function phaseGrowingBrowser(seedRecords) {
       growth: clean(g('stat-growth').textContent),
       countdownHidden: Boolean(countdown.hidden),
       countdown: clean(countdown.textContent),
+      heroTitle: clean(g('hero-title').textContent),
       hang: clean(g('btn-hang').textContent),
       wall: clean(g('btn-wall').textContent),
+      wallHidden: Boolean(g('btn-wall').hidden),
       note: clean(g('hero-note').textContent),
+      noteHidden: Boolean(g('hero-note').hidden),
       brand: clean(g('brand-title').textContent),
       title: document.title,
       countdownNodes: countdown.children ? countdown.children.length : 0,
@@ -595,9 +611,10 @@ async function phaseGrowingBrowser(seedRecords) {
   must(!hero.countdownHidden && hero.countdown.length > 0, '倒计时可见且有文案', hero);
   expect('倒计时含「天/时」单位（距 12/24 仍有天数）', /天/.test(hero.countdown) && /时/.test(hero.countdown), hero.countdown);
   expect('倒计时文案结构完整（距点亮 …）', hero.countdown.includes('距点亮'), hero.countdown);
+  expect('首屏标题为「把祝福挂上树」（还没挂过）', hero.heroTitle === '把祝福挂上树', hero.heroTitle);
   must(/挂一个祝福/.test(hero.hang), 'CTA「挂一个祝福」可见', hero.hang);
-  expect('次 CTA「看看这棵树」可见', /看看这棵树/.test(hero.wall), hero.wall);
-  expect('点亮前注脚符合产品规则（只有你自己看得到）', /只有你自己看得到|只有你自己能看到/.test(hero.note), hero.note);
+  expect('次 CTA「看看这棵树」可见', /看看这棵树/.test(hero.wall) && hero.wallHidden === false, { wall: hero.wall, hidden: hero.wallHidden });
+  expect('点亮前注脚可见（只有你自己看得到）', hero.noteHidden === false && /只有你自己看得到|只有你自己能看到/.test(hero.note), hero);
   expect('站点标题默认「平安夜 · 祝福树」', hero.brand === '平安夜 · 祝福树', hero.brand);
   await expectNoHorizontalScroll('首屏（390×844）');
   await shot('qa-01-hero-mobile.png');
@@ -641,7 +658,8 @@ async function phaseGrowingBrowser(seedRecords) {
   expect('6 种挂饰颜色', composer.colors === 6, composer.colors);
   expect('挂饰预览 canvas 已绘制', composer.previewShown);
   expect('提交按钮文案「挂上树」', /挂上树/.test(composer.submitText), composer.submitText);
-  expect('名额提示存在（还可挂 N 个）', /还可以挂|挂满/.test(composer.quota), composer.quota);
+  expect('配额文案存在', /只能挂|还可以挂|挂满/.test(composer.quota), composer.quota);
+  expect('配额文案为「每人只能挂 1 个祝福」', /每人只能挂\s*1\s*个祝福/.test(composer.quota), composer.quota);
 
   // 选「星星」+「冰蓝」
   await evaluate(String.raw`document.querySelector('#picker-shapes [data-shape="star"]').click(), true`);
@@ -742,6 +760,40 @@ async function phaseGrowingBrowser(seedRecords) {
   expect('result 页有「生成我的封存卡」按钮', /封存卡/.test(result.shareBtn), result.shareBtn);
   expect('result 页挂饰 canvas 已放大绘制', Array.isArray(result.ornamentCanvas) && result.ornamentCanvas[0] > 0, result.ornamentCanvas);
   expect('提交后没有错误 toast', result.toast === '', result.toast);
+
+  // 新规则：每个 cid 只能挂 1 个祝福 —— 挂完 1 条后主 CTA 改成看树，第二次创建必须被 API 拒绝
+  const ownerToken = await evaluate(String.raw`localStorage.getItem('tree.token') || ''`);
+  must(ownerToken && ownerToken.length > 20, '页面持有本人 token（用于二次创建断言）', ownerToken?.slice(0, 10));
+  const hangAfter = await evaluate(String.raw`(() => {
+    const btn = document.getElementById('btn-hang');
+    const clean = (text) => String(text || '').replace(/\s+/g, ' ').trim();
+    return {
+      label: clean(btn.textContent),
+      disabled: Boolean(btn.disabled),
+      wallHidden: Boolean(document.getElementById('btn-wall').hidden),
+      heroTitle: clean(document.getElementById('hero-title').textContent),
+      note: clean(document.getElementById('hero-note')?.textContent),
+      noteHidden: Boolean(document.getElementById('hero-note')?.hidden),
+    };
+  })()`);
+  expect('挂上 1 条后主 CTA 变为「看看这棵树」', hangAfter.label === '看看这棵树', hangAfter);
+  expect('挂上 1 条后主 CTA 不再提供「挂祝福」', !/挂.*祝福/.test(hangAfter.label), hangAfter.label);
+  expect('挂上 1 条后第二个「看看这棵树」按钮隐藏（去重）', hangAfter.wallHidden === true, hangAfter);
+  expect('挂上 1 条后首屏标题变为「祝福挂好了」', hangAfter.heroTitle === '祝福挂好了', hangAfter.heroTitle);
+  expect('挂上 1 条后重复注脚隐藏', hangAfter.noteHidden === true, hangAfter);
+  const second = await http('/api/wish', {
+    method: 'POST',
+    token: ownerToken,
+    body: { wish: '第二个祝福应该被规则拒绝', shape: 'ball', color: 'gold' },
+  });
+  expect('同一 cid 第二次 POST /api/wish → 409', second.status === 409, second.status);
+  expect('第二次创建 error.code = LIMIT_REACHED', second.json?.error?.code === 'LIMIT_REACHED', second.json);
+  expect(
+    '第二次创建文案「每位访客最多挂 1 个祝福」',
+    /每位访客最多挂\s*1\s*个祝福/.test(second.json?.error?.message || ''),
+    second.json?.error
+  );
+
   await expectNoHorizontalScroll('result（390×844）');
   await shot('qa-05-result-mobile.png');
 
@@ -788,16 +840,29 @@ async function phaseGrowingBrowser(seedRecords) {
   await expectNoHorizontalScroll('分享卡弹窗（390×844）');
   await shot('qa-06-share-card-mobile.png');
 
-  // 关掉分享卡 + result，进入祝福墙
+  // 关掉分享卡 + result
   await evaluate(String.raw`document.querySelector('#share-modal [data-close]').click(), true`);
   await waitForExpr(String.raw`document.getElementById('share-modal').hidden`, { timeout: 5000, label: '分享卡关闭' });
   await evaluate(String.raw`document.querySelector('#result [data-close]').click(), true`);
   await waitForExpr(String.raw`document.getElementById('result').hidden`, { timeout: 5000, label: 'result 关闭' });
   await sleep(300);
 
+  phase('A5b · 每人只能挂 1 条：已挂满后的主 CTA 只能看树，不再打开 composer');
+  const ctaAfter = await evaluate(String.raw`(() => ({
+    label: (document.getElementById('btn-hang').textContent || '').replace(/\s+/g, ' ').trim(),
+    wallHidden: Boolean(document.getElementById('btn-wall').hidden),
+  }))()`);
+  expect('result 关闭后主 CTA 仍为「看看这棵树」', ctaAfter.label === '看看这棵树', ctaAfter);
+  await evaluate(String.raw`document.getElementById('btn-hang').click(), true`);
+  await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 8000, label: '主 CTA 打开祝福墙（而不是 composer）' });
+  expect('点击主 CTA 不会打开 composer（没有第二个入口）', await evaluate(String.raw`document.getElementById('composer').hidden`));
+  await evaluate(String.raw`document.getElementById('btn-wall-back').click(), true`);
+  await waitForExpr(String.raw`document.getElementById('wall').hidden`, { timeout: 8000, label: '关闭祝福墙，回到树' });
+  await sleep(300);
+
   phase('A6 · 点亮前祝福墙：本人可读、他人锁定且不泄露文字');
   const totalGrowing = (await http('/api/state')).json.total;
-  await evaluate(String.raw`document.getElementById('btn-wall').click(), true`);
+  await evaluate(String.raw`document.getElementById('btn-hang').click(), true`);
   await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 8000, label: '祝福墙打开' });
   await waitForExpr(
     String.raw`document.querySelectorAll('#wall-grid .wish-card:not(.is-skeleton)').length >= ${totalGrowing}`,
@@ -912,17 +977,28 @@ async function phaseGrowingBrowser(seedRecords) {
     String.raw`document.body.dataset.phase === 'growing' && (document.getElementById('brand-title').textContent || '').trim() === ${JSON.stringify(`${OWNER_NAME}的圣诞树`)}`,
     { timeout: 25000, label: '重新打开后站点标题变为「小粉的圣诞树」' }
   );
-  const titled = await evaluate(String.raw`(() => ({
-    brand: (document.getElementById('brand-title').textContent || '').trim(),
-    docTitle: document.title,
-    heroTitle: (document.getElementById('hero-title').textContent || '').replace(/\s+/g, ' ').trim(),
-    token: localStorage.getItem('tree.token') || '',
-    phase: document.body.dataset.phase || '',
-  }))()`);
+  const titled = await evaluate(String.raw`(() => {
+    const clean = (text) => String(text || '').replace(/\s+/g, ' ').trim();
+    return {
+      brand: clean(document.getElementById('brand-title').textContent),
+      docTitle: document.title,
+      heroTitle: clean(document.getElementById('hero-title').textContent),
+      hang: clean(document.getElementById('btn-hang').textContent),
+      wallHidden: Boolean(document.getElementById('btn-wall').hidden),
+      noteHidden: Boolean(document.getElementById('hero-note')?.hidden),
+      token: localStorage.getItem('tree.token') || '',
+      phase: document.body.dataset.phase || '',
+    };
+  })()`);
   expect('点亮前站点标题联动为「小粉的圣诞树」', titled.brand === `${OWNER_NAME}的圣诞树`, titled.brand);
   expect('浏览器标题联动为「小粉的圣诞树 · 把祝福挂上树」', titled.docTitle === `${OWNER_NAME}的圣诞树 · 把祝福挂上树`, titled.docTitle);
   expect('重新加载后阶段仍为 growing', titled.phase === 'growing', titled.phase);
   expect('重新加载后身份 token 保留', titled.token === token, titled.token?.slice(0, 10));
+  // 「已挂 1 条 → 看树」状态：首屏标题「祝福挂好了」、主 CTA「看看这棵树」、注脚隐藏（qa-12 截图覆盖）
+  expect('已挂 1 条时首屏标题为「祝福挂好了」', titled.heroTitle === '祝福挂好了', titled.heroTitle);
+  expect('已挂 1 条时主 CTA 为「看看这棵树」', titled.hang === '看看这棵树', titled.hang);
+  expect('已挂 1 条时第二个「看看这棵树」按钮隐藏', titled.wallHidden === true, titled.wallHidden);
+  expect('已挂 1 条时重复注脚隐藏', titled.noteHidden === true, titled.noteHidden);
   await expectNoHorizontalScroll('改名后的首屏（390×844）');
   await shot('qa-12-title-mobile.png');
 
@@ -1018,6 +1094,12 @@ async function phaseLitBrowser(seedRecords, ownerToken) {
   // 揭幕时长由「导航前注入的时间线探针」测量（见 installTimelineProbe）：
   // elapsed = #wall 首次可见 − #reveal 首次可见，与 CDP evaluate / 截图耗时无关。
   await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 20000, label: '揭幕后自动打开祝福墙（无人工点击）' });
+  // 等探针把「开墙」时刻落进时间线（MutationObserver 在下一微任务记录，这里给 2s 余量防主线程忙）
+  await waitForExpr(String.raw`Boolean(window.__qaTimeline) && window.__qaTimeline.wallAt !== null`, {
+    timeout: 2500,
+    interval: 50,
+    label: '时间线探针记录到开墙时刻',
+  }).catch(() => {});
   const revealRecord = await evaluate(String.raw`(() => {
     const data = window.__qaTimeline || {};
     const before = (data.visibility || []).filter((item) => data.revealAt !== null && item.at <= (data.wallAt || Infinity));
@@ -1388,7 +1470,7 @@ function printReport() {
       '| qa-09-wall-lit-mobile.png | 点亮后祝福墙（全量可读） |',
       '| qa-10-tree-click-mobile.png | 点击树上挂饰后自动开墙并高亮对应卡片 |',
       '| qa-11-lit-desktop.png | 点亮后桌面 1280×800 |',
-      '| qa-12-title-mobile.png | `/admin` 设置发起人名字后的标题联动 |',
+      '| qa-12-title-mobile.png | `/admin` 设名字后的标题 + 「已挂 1 条 → 祝福/挂好了 + 看看这棵树」状态 |',
       ...(screenshots.includes('qa-fail.png') ? ['| qa-fail.png | 执行中断时的现场截图 |'] : []),
       '',
       '## 页面错误',

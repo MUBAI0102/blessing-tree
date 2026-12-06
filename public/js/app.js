@@ -27,7 +27,7 @@ import { renderShareCard } from './sharecard.js';
 
 const LS_CID = 'tree.cid';
 const LS_TOKEN = 'tree.token';
-const MAX_WISHES = 3;
+const MAX_WISHES = 1;
 const MAX_SLOTS = 999;
 const WISH_MAX = 60;
 const NAME_MAX = 12;
@@ -697,7 +697,7 @@ function renderChrome({ animate = false, prevTotal = 0 } = {}) {
 
   // 首屏 eyebrow / 标题 / 副标题 / 统计标签
   setText(el.heroEyebrow, lit ? `${lightDateLabel()} · 已点亮` : '2026 · 平安夜');
-  setHeroTitle(lit);
+  setHeroTitle(lit, mine);
   if (lit) {
     // 点亮后首屏只留一行：N 个祝福，一起亮着。
     setText(el.heroSub, total > 0 ? `${total} 个祝福，一起亮着。` : '树亮了，还没有祝福。');
@@ -709,9 +709,10 @@ function renderChrome({ animate = false, prevTotal = 0 } = {}) {
   setText(STAT_LABELS.total, lit ? '个祝福已点亮' : STAT_LABEL_DEFAULT.total);
   setText(STAT_LABELS.growth, lit ? '树已点亮' : STAT_LABEL_DEFAULT.growth);
 
-  // 点亮后这两块整块收掉（数字块 / 发起人与见证那句），点亮前保持现状
+  // 点亮后这两块整块收掉（数字块 / 发起人与见证那句）；
+  // 点亮前已经挂过 1 条时，注脚也收掉（副标题已经说过同样的话，不再重复）
   if (el.heroStats) el.heroStats.hidden = lit;
-  if (el.heroNote) el.heroNote.hidden = lit;
+  if (el.heroNote) el.heroNote.hidden = lit || mine >= MAX_WISHES;
 
   if (animate) animateNumber(el.statTotal, prevTotal, total, 620);
   else if (el.statTotal) el.statTotal.textContent = String(total);
@@ -720,12 +721,18 @@ function renderChrome({ animate = false, prevTotal = 0 } = {}) {
   }
   markLoading(false);
 
-  // 主按钮：点亮前挂祝福；点亮后只有一个动作——去看看所有人的祝福
+  // 主按钮：每人只能挂 1 个祝福
+  //   点亮前、还没挂过 → 挂一个祝福
+  //   点亮前、已经挂过 → 看看这棵树（开墙，和原 #btn-wall 一致）
+  //   点亮后 → 看看所有人的祝福
   let hangLabel = '挂一个祝福';
   let hangMark = '✦';
   let hangDisabled = false;
   if (lit) {
     hangLabel = '看看所有人的祝福';
+    hangMark = '';
+  } else if (mine >= MAX_WISHES) {
+    hangLabel = '看看这棵树';
     hangMark = '';
   } else if (full) {
     hangLabel = '树已经挂满 999 个祝福';
@@ -735,13 +742,6 @@ function renderChrome({ animate = false, prevTotal = 0 } = {}) {
     hangLabel = '祝福已经封存';
     hangMark = '';
     hangDisabled = true;
-  } else if (mine >= MAX_WISHES) {
-    hangLabel = '已挂满 3 个祝福';
-    hangMark = '';
-    hangDisabled = true;
-  } else if (mine > 0) {
-    hangLabel = '再挂一个祝福';
-    hangMark = '✦';
   }
   if (el.btnHang) {
     setButtonLabel(el.btnHang, hangLabel, hangMark);
@@ -749,19 +749,17 @@ function renderChrome({ animate = false, prevTotal = 0 } = {}) {
     el.btnHang.classList.toggle('is-disabled', hangDisabled);
   }
 
-  // 点亮后主按钮已经承担「看墙」，不需要第二个同样功能的按钮
+  // 主按钮已经承担「看墙」时，不需要第二个同样功能的按钮
   if (el.btnWall) {
-    el.btnWall.hidden = lit;
+    el.btnWall.hidden = lit || mine >= MAX_WISHES;
     setButtonLabel(el.btnWall, '看看这棵树');
   }
 
-  // 注脚：点亮后整条隐藏，不再讲发起人和见证序号
-  if (!lit) {
+  // 注脚：点亮后 / 已经挂过 1 条时整条隐藏
+  if (!lit && mine < MAX_WISHES) {
     let note;
     if (S.lockedByServer) {
       note = '所有的祝福都已经封存了。12 月 24 日 20:00，回来一起点亮。';
-    } else if (mine > 0) {
-      note = `你已经挂上 ${mine} 个祝福（每人最多 ${MAX_WISHES} 个）。点亮之前，只有你自己看得到。`;
     } else if (full) {
       note = '这棵树的 999 个挂位已经满了。平安夜 20:00，回来看看它亮。';
     } else {
@@ -777,9 +775,12 @@ function renderChrome({ animate = false, prevTotal = 0 } = {}) {
   document.title = siteDocumentTitle();
 }
 
-function setHeroTitle(lit) {
+function setHeroTitle(lit, mine) {
   if (!el.heroTitle) return;
-  const lines = lit ? ['祝福', '都亮了'] : ['把祝福', '挂上树'];
+  let lines;
+  if (lit) lines = ['祝福', '都亮了'];
+  else if (mine >= MAX_WISHES) lines = ['祝福', '挂好了'];
+  else lines = ['把祝福', '挂上树'];
   const spans = lines.map((text) => {
     const span = document.createElement('span');
     span.textContent = text;
@@ -1344,11 +1345,12 @@ function randomizeSelection() {
 
 /**
  * 首屏主按钮：
- *   点亮前 → 挂祝福
- *   点亮后 → 直接看所有人的祝福（服务端已关闭挂祝福，不再提供第二个「再挂一个」）
+ *   点亮前、还没挂过 → 挂祝福
+ *   点亮前、已经挂过（每人 1 条）→ 打开愿望墙
+ *   点亮后 → 看所有人的祝福
  */
 function handlePrimaryAction() {
-  if (isLit()) {
+  if (isLit() || S.mineCount >= MAX_WISHES) {
     openWall();
     return;
   }
@@ -1362,16 +1364,16 @@ function openComposer() {
   }
   if (isOverlayOpen('composer')) return;
 
+  if (S.mineCount >= MAX_WISHES) {
+    toast(`每人只能挂 ${MAX_WISHES} 个祝福`);
+    return;
+  }
   if (S.lockedByServer) {
     toast('祝福已经封存了');
     return;
   }
   if (S.limitReached || S.total >= MAX_SLOTS) {
     toast('这棵树的 999 个挂位已经满了，抱歉');
-    return;
-  }
-  if (S.mineCount >= MAX_WISHES) {
-    toast(`每人最多挂 ${MAX_WISHES} 个祝福，你已经挂满了`);
     return;
   }
 
@@ -1397,8 +1399,8 @@ function renderComposerQuota() {
     if (submit && submit.parentNode === panel) panel.insertBefore(node, submit);
     else panel.appendChild(node);
   }
-  const left = Math.max(0, MAX_WISHES - S.mineCount);
-  node.textContent = left > 0 ? `你还可以挂 ${left} 个祝福` : `已经挂满 ${MAX_WISHES} 个祝福了`;
+  // 每人只能挂 1 个祝福，配额文案固定
+  node.textContent = `每人只能挂 ${MAX_WISHES} 个祝福`;
 }
 
 function updateWishCount() {
@@ -1419,8 +1421,7 @@ function resetComposerForm() {
 function wishErrorMessage(err) {
   const code = err && err.code;
   if (code === 'LIMIT_REACHED') {
-    S.limitReached = true;
-    return '这棵树的 999 个挂位已经满了。平安夜回来看看它亮吧。';
+    return `每人只能挂 ${MAX_WISHES} 个祝福`;
   }
   if (code === 'LOCKED') {
     S.lockedByServer = true;
@@ -1470,7 +1471,7 @@ async function submitWish() {
     return;
   }
   if (S.mineCount >= MAX_WISHES) {
-    toast(`每人最多挂 ${MAX_WISHES} 个祝福`);
+    toast(`每人只能挂 ${MAX_WISHES} 个祝福`);
     return;
   }
 

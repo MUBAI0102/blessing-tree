@@ -92,11 +92,11 @@ COLORS = ['gold', 'ice', 'pearl', 'rose', 'pine', 'crimson'] // 金 / 冰蓝 / �
 ### 6.3 `POST /api/wish`
 
 `Authorization` 必需。请求：`{"wish":"...","name":"可选","shape":"ball","color":"gold"}`。
-校验：wish trim 后 1–60 个字符（按码点）；name 0–12；枚举合法；每个 cid 最多 3 个祝福；
+校验：wish trim 后 1–60 个字符（按码点）；name 0–12；枚举合法；每个 cid 只能挂 1 个祝福；
 每 IP 每小时最多 20 次写操作。成功 `201`：
 
 ```json
-{ "ok": true, "total": 39, "mineCount": 2, "phase": "growing",
+{ "ok": true, "total": 39, "mineCount": 1, "phase": "growing",
   "ornament": { "id": "o_xxx", "slot": 8, "shape": "ball", "color": "gold",
                 "wish": "...", "name": "小粉", "at": 1790000000000 } }
 ```

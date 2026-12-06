@@ -478,13 +478,14 @@ test('点亮后：wishes 全量、ornaments 与 wishes 内容一致、写操作 
     assert.equal(afterWitness.json.witnessed, 2);
     expectError(await api(lit.base, '/api/witness', { method: 'POST' }), 401, 'UNAUTHORIZED', '见证未带 token');
 
-    // ALLOW_AFTER_LIGHT=1：只放开「挂愿望」，PATCH/DELETE 仍锁定（契约 §6.4）
+    // ALLOW_AFTER_LIGHT=1：只放开「挂祝福」，PATCH/DELETE 仍锁定（契约 §6.4）
     const loose = await startServer({ LIGHT_AT: '2026-12-05T20:00:00+08:00', ALLOW_AFTER_LIGHT: '1', DATA_DIR: srv.dataDir });
     try {
-      const late = await createWish(loose.base, a.token, '点亮后的第 3 个愿望');
+      const c = await session(loose.base);
+      const late = await createWish(loose.base, c.token, '点亮后新访客挂的祝福');
       assert.equal(late.status, 201, late.text);
       assert.equal(late.json.phase, 'lit');
-      expectError(await api(loose.base, `/api/wish/${late.json.ornament.id}`, { method: 'PATCH', body: { wish: 'x' }, token: a.token }), 409, 'LOCKED', '放开写入后 PATCH');
+      expectError(await api(loose.base, `/api/wish/${late.json.ornament.id}`, { method: 'PATCH', body: { wish: 'x' }, token: c.token }), 409, 'LOCKED', '放开写入后 PATCH');
       const restarted = await api(loose.base, '/api/state');
       assert.equal(restarted.json.witnessed, 2, '重启后见证人数应保留');
       assert.equal(restarted.json.total, 3);
@@ -542,26 +543,24 @@ test('所有权：他人 token 不能改删、body 里的伪 cid 被忽略、本
   }
 });
 
-test('数量与频率上限：每 cid 3 个、槽位不复用、每 IP 20/小时（可配）', async () => {
+test('数量与频率上限：每 cid 1 条、槽位不复用、每 IP 20/小时（可配）', async () => {
   const srv = await startServer({ RATE_LIMIT_PER_HOUR: '1000' });
   try {
     const c = await session(srv.base);
-    const slots = [];
-    for (let index = 0; index < 3; index += 1) {
-      const res = await createWish(srv.base, c.token, `第 ${index + 1} 个愿望`);
-      assert.equal(res.status, 201, res.text);
-      slots.push(res.json.ornament.slot);
-    }
-    assert.deepEqual(slots, [...slots].sort((x, y) => x - y), 'slot 应单调递增');
-    expectError(await createWish(srv.base, c.token, '第 4 个愿望'), 409, 'LIMIT_REACHED', '每个 cid 第 4 个愿望');
+    const first = await createWish(srv.base, c.token, '第一条祝福');
+    assert.equal(first.status, 201, first.text);
+    assert.equal(first.json.mineCount, 1);
+    const blocked = await createWish(srv.base, c.token, '同一个 cid 的第二条祝福');
+    expectError(blocked, 409, 'LIMIT_REACHED', '每个 cid 的第 2 条祝福');
+    assert.equal(blocked.json.error.message, '每位访客最多挂 1 个祝福', 'LIMIT_REACHED 文案应说明每人 1 条');
 
-    // 槽位不复用：删掉后重新挂，slot 继续往后走
+    // 槽位不复用：删掉后重新挂，slot 继续往后走（删光后当前条数为 0，允许再挂 1 条）
     const d = await session(srv.base);
-    const first = await createWish(srv.base, d.token, '先挂一个');
-    const firstSlot = first.json.ornament.slot;
-    assert.equal((await api(srv.base, `/api/wish/${first.json.ornament.id}`, { method: 'DELETE', token: d.token })).status, 200);
-    const second = await createWish(srv.base, d.token, '删掉再挂一个');
-    assert.ok(second.json.ornament.slot > firstSlot, `槽位不应复用：${firstSlot} → ${second.json.ornament.slot}`);
+    const dFirst = await createWish(srv.base, d.token, '先挂一条');
+    const firstSlot = dFirst.json.ornament.slot;
+    assert.equal((await api(srv.base, `/api/wish/${dFirst.json.ornament.id}`, { method: 'DELETE', token: d.token })).status, 200);
+    const dSecond = await createWish(srv.base, d.token, '删掉再挂一条');
+    assert.ok(dSecond.json.ornament.slot > firstSlot, `槽位不应复用：${firstSlot} → ${dSecond.json.ornament.slot}`);
   } finally {
     await srv.stop();
   }
@@ -581,9 +580,10 @@ test('数量与频率上限：每 cid 3 个、槽位不复用、每 IP 20/小时
     const otherIp = await createWish(limited.base, users[3].token, '换一个 IP', {}, '10.9.9.10');
     assert.equal(otherIp.status, 201, '限流应只针对该 IP');
 
-    // 非法请求不消耗额度：先用新 IP 发一次非法请求，再用同一 IP 合法写入
-    expectError(await createWish(limited.base, users[3].token, '', {}, '10.9.9.11'), 400, 'BAD_INPUT', '非法请求');
-    const afterInvalid = await createWish(limited.base, users[3].token, '非法请求之后仍可写', {}, '10.9.9.11');
+    // 非法请求不消耗额度：先用新 IP 发一次非法请求，再用同一 IP 合法写入（用新 cid，避免每人 1 条上限干扰）
+    const extraUser = await session(limited.base);
+    expectError(await createWish(limited.base, extraUser.token, '', {}, '10.9.9.11'), 400, 'BAD_INPUT', '非法请求');
+    const afterInvalid = await createWish(limited.base, extraUser.token, '非法请求之后仍可写', {}, '10.9.9.11');
     assert.equal(afterInvalid.status, 201, '校验失败不应占用频率额度');
   } finally {
     await limited.stop();
@@ -605,6 +605,71 @@ test('数量与频率上限：每 cid 3 个、槽位不复用、每 IP 20/小时
     assertBareOrnament(state.json.ornaments[0], '满树的裸挂饰');
   } finally {
     await full.stop();
+  }
+});
+
+test('老数据兼容：同 cid 已有 3 条时读取/PATCH/DELETE 正常，只是不能再新增', async () => {
+  // 模拟「每 cid 3 条」时代落盘的数据：同一个 cid 已有 3 条祝福
+  serverSeq += 1;
+  const dir = join(TMP_ROOT, `legacy-${serverSeq}`);
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, 'wishes.json');
+  const legacyCid = 'legacycid' + '0'.repeat(23); // 32 位合法 cid
+  const legacy = {
+    version: 1,
+    nextSlot: 3,
+    ornaments: [0, 1, 2].map((slot) => ({
+      id: `o_00000${slot + 1}`,
+      slot,
+      shape: SHAPES[slot % SHAPES.length],
+      color: COLORS[slot % COLORS.length],
+      wish: `老数据祝福 ${slot}`,
+      name: '老访客',
+      at: Date.parse('2026-12-05T10:00:00+08:00'),
+      cid: legacyCid,
+    })),
+    witnesses: [],
+  };
+  await writeFile(file, JSON.stringify(legacy), 'utf8');
+  const srv = await startServer({ DATA_FILE: file, RATE_LIMIT_PER_HOUR: '1000' });
+  try {
+    // 读接口不报错，点亮前仍是裸挂饰
+    const anon = await api(srv.base, '/api/state');
+    assert.equal(anon.status, 200, '读取老数据不应报错');
+    assert.equal(anon.json.total, 3);
+    for (const item of anon.json.ornaments) assertBareOrnament(item, '老数据裸挂饰');
+
+    // 老数据本人仍能看到自己的 3 条，且能改、能删
+    const owner = await session(srv.base, legacyCid);
+    const mine = await api(srv.base, '/api/state', { token: owner.token });
+    assert.equal(mine.json.mine.length, 3, '老数据本人的 3 条都应可见');
+    const ids = mine.json.mine.map((item) => item.id);
+
+    const patched = await api(srv.base, `/api/wish/${ids[0]}`, { method: 'PATCH', body: { wish: '老数据也能改' }, token: owner.token });
+    assert.equal(patched.status, 200, patched.text);
+    assert.equal(patched.json.ornament.wish, '老数据也能改');
+
+    const removed = await api(srv.base, `/api/wish/${ids[1]}`, { method: 'DELETE', token: owner.token });
+    assert.equal(removed.status, 200, removed.text);
+    assert.equal(removed.json.total, 2);
+
+    // 已有 ≥1 条 → 不能再新增（LIMIT_REACHED，文案说明每人 1 条）
+    const blocked = await createWish(srv.base, owner.token, '老数据还想再挂');
+    expectError(blocked, 409, 'LIMIT_REACHED', '老数据同一 cid 新增');
+    assert.equal(blocked.json.error.message, '每位访客最多挂 1 个祝福');
+
+    // 把剩下的也删光后，可以重新挂 1 条（限制的是当前条数，不是历史）
+    for (const id of [ids[0], ids[2]]) {
+      const res = await api(srv.base, `/api/wish/${id}`, { method: 'DELETE', token: owner.token });
+      assert.equal(res.status, 200, res.text);
+    }
+    assert.equal((await api(srv.base, '/api/state')).json.total, 0);
+    const fresh = await createWish(srv.base, owner.token, '清空后重新挂的祝福');
+    assert.equal(fresh.status, 201, fresh.text);
+    assert.equal(fresh.json.mineCount, 1);
+    assert.equal((await api(srv.base, '/api/state')).json.total, 1);
+  } finally {
+    await srv.stop();
   }
 });
 
@@ -761,8 +826,9 @@ test('持久化：重启不丢、token 无状态可用、损坏文件容错、�
   let restarted;
   try {
     const a = await session(srv.base);
-    assert.equal((await createWish(srv.base, a.token, '第一个愿望', { name: '小粉' })).status, 201);
-    assert.equal((await createWish(srv.base, a.token, '第二个愿望')).status, 201);
+    const b = await session(srv.base);
+    assert.equal((await createWish(srv.base, a.token, '第一个祝福', { name: '小粉' })).status, 201);
+    assert.equal((await createWish(srv.base, b.token, '第二个祝福')).status, 201);
     const token = a.token;
     const dataFile = srv.dataFile;
     await srv.stop();
@@ -774,7 +840,7 @@ test('持久化：重启不丢、token 无状态可用、损坏文件容错、�
     restarted = await startServer({ DATA_DIR: srv.dataDir });
     const state = await api(restarted.base, '/api/state', { token });
     assert.equal(state.json.total, 2, '重启后数据应仍在');
-    assert.equal(state.json.mine.length, 2, '重启后同一 token 仍能认出本人（token 无状态）');
+    assert.equal(state.json.mine.length, 1, '重启后同一 token 仍能认出本人（token 无状态）');
     const patched = await api(restarted.base, `/api/wish/${state.json.mine[0].id}`, { method: 'PATCH', body: { wish: '重启后改的' }, token });
     assert.equal(patched.status, 200, patched.text);
 
@@ -919,7 +985,7 @@ test('seed.mjs：通过公开 API 造 40 条演示数据，且不泄漏到点亮
       assert.ok(codePointLength(item.name) <= 12, `署名长度越界：${item.name}`);
       assert.ok(item.at > 0, 'at 应为服务器时间');
     }
-    for (const [cid, count] of perCid) assert.ok(count <= 3, `cid ${cid} 挂了 ${count} 个愿望（上限 3）`);
+    for (const [cid, count] of perCid) assert.ok(count <= 1, `cid ${cid} 挂了 ${count} 条祝福（每人上限 1）`);
 
     // --dry-run 不写入
     const dry = await runSeed(['--base', srv.base, '--count', '5', '--quiet', '--dry-run']);
@@ -942,11 +1008,12 @@ test('Upstash 模式：读写、重启不丢、跨实例并发不丢数据', asy
   try {
     srv = await startServer({ UPSTASH_REDIS_REST_URL: mock.url, UPSTASH_REDIS_REST_TOKEN: mock.token });
     const a = await session(srv.base);
-    assert.equal((await createWish(srv.base, a.token, 'Redis 里的第一个愿望', { name: '小粉' })).status, 201);
-    assert.equal((await createWish(srv.base, a.token, 'Redis 里的第二个愿望')).status, 201);
+    const b = await session(srv.base);
+    assert.equal((await createWish(srv.base, a.token, 'Redis 里的第一个祝福', { name: '小粉' })).status, 201);
+    assert.equal((await createWish(srv.base, b.token, 'Redis 里的第二个祝福')).status, 201);
     const state = await api(srv.base, '/api/state', { token: a.token });
     assert.equal(state.json.total, 2);
-    assert.equal(state.json.mine.length, 2);
+    assert.equal(state.json.mine.length, 1);
 
     const stored = JSON.parse(mock.raw('tree:state:v1'));
     assert.equal(stored.ornaments.length, 2, '愿望应写进 Upstash');
@@ -987,7 +1054,7 @@ test('Upstash 模式：读写、重启不丢、跨实例并发不丢数据', asy
     srv = restarted;
     const afterRestart = await api(restarted.base, '/api/state', { token });
     assert.equal(afterRestart.json.total, 8, '重启后数据应仍在');
-    assert.equal(afterRestart.json.mine.length, 2, '重启后同一 token 仍能认出本人');
+    assert.equal(afterRestart.json.mine.length, 1, '重启后同一 token 仍能认出本人');
     const patched = await api(restarted.base, `/api/wish/${afterRestart.json.mine[0].id}`, { method: 'PATCH', body: { wish: '重启后改的' }, token });
     assert.equal(patched.status, 200, patched.text);
     assert.equal(JSON.parse(mock.raw('tree:state:v1')).ornaments.find((item) => item.id === afterRestart.json.mine[0].id).wish, '重启后改的');

@@ -3,7 +3,7 @@
 // 用法：node scripts/seed.mjs --base http://127.0.0.1:8787 --count 40
 // 说明：
 // - 只走公开 API（/api/session + /api/wish），不直接改数据文件，不碰 production 逻辑；
-// - 每个 cid 最多 3 个祝福；脚本自动轮换 cid；
+// - 每个 cid 只能挂 1 条祝福；脚本自动轮换 cid；
 // - 每个「伪 IP」最多 18 次写入（默认限流 20 次/小时），足够绕过本机限流而不改服务端配置；
 // - 提醒：数据会写进目标服务真实的数据文件，请对开发/QA 服务使用（建议单独 DATA_FILE）。
 import { parseArgs } from 'node:util';
@@ -247,7 +247,7 @@ async function main() {
   };
 
   for (let index = 0; index < count; index += 1) {
-    if (!currentUser || currentUser.used >= 3) currentUser = await newUser();
+    if (!currentUser || currentUser.used >= 1) currentUser = await newUser();
     const ip = nextIp();
     const wish = nextWish();
     const name = nextName();
