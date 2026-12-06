@@ -131,6 +131,7 @@ const el = {
   btnSkipReveal: byId('btn-skip-reveal'),
   info: byId('info'),
   toast: byId('toast'),
+  orbitHint: null, // 动态创建：点亮后的「拖动旋转 · 双击回正」提示
 };
 
 /* 首屏统计卡的静态标签（点亮后换文案，再切回来） */
@@ -169,6 +170,7 @@ const S = {
   witnessed: 0,
 
   scene: null,
+  sceneSeed: '',
   sceneMode: 'dark',
   ornSig: '',
   reveal: 'idle',
@@ -685,6 +687,7 @@ function resetRouteUI() {
   clearTimeout(S.pendingFlashTimer);
   S.wallToken++;
   if (el.hostBar) el.hostBar.hidden = true;
+  if (el.orbitHint) el.orbitHint.hidden = true;
   el.body.classList.remove('is-lit');
 }
 
@@ -796,7 +799,7 @@ async function renderLanding(seq) {
 }
 
 function sceneLanding() {
-  ensureScene();
+  ensureScene(LANDING_SCENE_SEED);
   if (!S.scene) return;
   try {
     S.scene.setOrnaments(landingSampleOrnaments());
@@ -938,7 +941,8 @@ async function renderTree(treeId, seq) {
   S.mineCount = 0;
   setPage('tree');
   showTreeLoading();
-  ensureScene();
+  // 每棵树独立主题：seed = treeId；换树时 ensureScene 会销毁重建
+  ensureScene(treeId);
   if (S.scene) {
     try {
       S.scene.setOrnaments([]);
@@ -974,6 +978,8 @@ async function renderTree(treeId, seq) {
 }
 
 function applyTreeState(state) {
+  const firstLoad = !S.treeState;
+  const prevPhase = S.phase;
   S.treeState = state;
   S.tree = state.tree;
   S.phase = state.phase;
@@ -989,7 +995,15 @@ function applyTreeState(state) {
   renderTreeChrome();
 
   if (isLit()) {
-    if (S.reveal === 'idle') scheduleReveal({ initial: true });
+    if (S.reveal === 'idle') {
+      if (firstLoad) {
+        // 首次进入就是点亮态：快速版揭幕
+        scheduleReveal({ initial: true });
+      } else if (prevPhase !== 'lit') {
+        // 页面开着到点 / 刷新时才发现已点亮：完整版揭幕（tree.js duration>=6000 走大五角星螺旋）
+        scheduleReveal({ initial: false });
+      }
+    }
   } else {
     tickClock();
   }
@@ -1072,6 +1086,7 @@ function renderTreeChrome() {
     if (el.heroCountdown) el.heroCountdown.hidden = true;
     setText(el.topbarPhase, `已点亮 · ${total} 个祝福`);
   }
+  updateOrbitHint();
 }
 
 function setHeroTitle(lit, mine) {
@@ -1108,25 +1123,58 @@ function ornSignature(list) {
     .join('|');
 }
 
-function ensureScene() {
-  if (S.scene || !el.canvas) return;
+/** landing 的固定 seed：所有入口页共用一棵「演示树」 */
+const LANDING_SCENE_SEED = 'landing-demo';
+
+function wantedSceneSeed() {
+  return S.route === 'tree' && S.treeId ? String(S.treeId) : LANDING_SCENE_SEED;
+}
+
+/** 销毁旧场景（切换树必须重建：TreeScene 的 seed 在构造时决定） */
+function disposeScene() {
+  if (S.scene) {
+    try {
+      S.scene.destroy();
+    } catch (err) {
+      /* ignore */
+    }
+  }
+  S.scene = null;
+  S.sceneSeed = '';
+  S.sceneMode = 'dark';
+  S.ornSig = '';
+  if (typeof window !== 'undefined') window.__treeScene = null;
+}
+
+/**
+ * 确保当前场景存在，且 seed 与当前树一致。
+ * 同一棵树刷新时 seed 不变（主题一致）；换树 / 回入口会销毁重建（主题不同）。
+ */
+function ensureScene(seed) {
+  const wanted = seed || wantedSceneSeed();
+  if (!el.canvas) return null;
+  if (S.scene && S.sceneSeed === wanted) return S.scene;
+  disposeScene();
   try {
     S.scene = new TreeScene(el.canvas, {
       mode: 'dark',
       growth: 0,
+      seed: wanted,
       onOrnamentClick: handleTreeOrnamentClick,
       reducedMotion: S.reducedMotion,
     });
+    S.sceneSeed = wanted;
     S.sceneMode = 'dark';
     if (typeof window !== 'undefined') window.__treeScene = S.scene;
   } catch (err) {
     console.error('[tree] 初始化失败', err);
     S.scene = null;
   }
+  return S.scene;
 }
 
 function syncSceneForTree() {
-  ensureScene();
+  ensureScene(S.treeId || LANDING_SCENE_SEED);
   if (!S.scene) return;
   try {
     S.scene.setGrowth(S.growth);
@@ -1151,10 +1199,42 @@ function syncSceneForTree() {
       /* ignore */
     }
   }
+  updateOrbitHint();
 }
 
-function drawOrnament(canvas, shape, color, { zoom = 1, mode } = {}) {
-  if (!canvas) return;
+/**
+ * 点亮后的 3D 环绕提示：动态创建在 hero-actions 上方，只在
+ * 「树页 + 已点亮 + 揭幕结束 + 环绕真的开着」时显示。
+ */
+function ensureOrbitHint() {
+  if (el.orbitHint) return el.orbitHint;
+  const hint = document.createElement('p');
+  hint.className = 'orbit-hint';
+  hint.id = 'orbit-hint';
+  hint.textContent = '拖动旋转 · 双击回正';
+  hint.hidden = true;
+  const actions = el.hero ? el.hero.querySelector('.hero-actions') : null;
+  if (actions && actions.parentNode) actions.parentNode.insertBefore(hint, actions);
+  else if (el.hero) el.hero.appendChild(hint);
+  el.orbitHint = hint;
+  return hint;
+}
+
+function updateOrbitHint() {
+  const hint = ensureOrbitHint();
+  if (!hint) return;
+  let show = false;
+  if (isTreePage() && isLit() && S.reveal === 'done' && S.scene) {
+    try {
+      show = typeof S.scene.isOrbitEnabled === 'function' ? S.scene.isOrbitEnabled() : false;
+    } catch (err) {
+      show = false;
+    }
+  }
+  hint.hidden = !show;
+}
+
+function drawOrnament(canvas, shape, color, { zoom = 1, mode } = {}) {  if (!canvas) return;
   const w = canvas.width || 120;
   const h = canvas.height || 120;
   const paintMode = mode || (isLit() ? 'lit' : 'dark');
@@ -1396,7 +1476,7 @@ async function runReveal({ initial, seq }) {
   } catch (err) {
     /* ignore */
   }
-
+  updateOrbitHint();
   try {
     const state = await fetchTreeState(S.treeId);
     if (seq !== S.routeSeq) return;
@@ -1455,6 +1535,15 @@ function openOverlay(name) {
   }
   if (name === 'share-modal') el.body.classList.add('is-share-open');
 
+  // 打开墙/弹层时停掉树渲染（点亮后的 3D 环绕不再在背后空转）
+  if (S.scene && typeof S.scene.pause === 'function') {
+    try {
+      S.scene.pause();
+    } catch (err) {
+      /* ignore */
+    }
+  }
+
   let target = null;
   try {
     const picker = OVERLAY_FOCUS[name];
@@ -1494,7 +1583,17 @@ function closeOverlay(name) {
     clearTimeout(S.pendingFlashTimer);
   }
   if (name === 'share-modal') el.body.classList.remove('is-share-open');
-  if (!S.overlayStack.length) el.body.classList.remove('is-locked');
+  if (!S.overlayStack.length) {
+    el.body.classList.remove('is-locked');
+    // 所有弹层都关了：恢复树渲染（继续 3D 环绕）
+    if (S.scene && typeof S.scene.resume === 'function') {
+      try {
+        S.scene.resume();
+      } catch (err) {
+        /* ignore */
+      }
+    }
+  }
 
   const top = topOverlay();
   const focusTarget = top ? null : item.prevFocus;
@@ -2494,7 +2593,8 @@ function init() {
     el.resultOrnament.height = 260;
   }
 
-  ensureScene();
+  ensureScene(LANDING_SCENE_SEED);
+  ensureOrbitHint();
   window.__treeScene = S.scene || null;
   window.__appDebug = {
     state: S,

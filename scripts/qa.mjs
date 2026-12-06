@@ -83,9 +83,12 @@ const SHOT_DESCRIPTIONS = {
   'qa-12-reveal-mobile.png': '点亮揭幕（缩短版）',
   'qa-13-wall-lit-mobile.png': '点亮后祝福墙（全量可读）',
   'qa-14-treeB-lit-mobile.png': '第二棵树点亮后（数据隔离 + 各自全量）',
-  'qa-15-lit-desktop.png': '点亮后桌面 1280×800',
+  'qa-15-lit-desktop.png': '点亮后 3D 环绕（桌面 1280×800）',
   'qa-16-share-card-mobile.png': '朋友挂完祝福后的「保存我的祝福卡」（1080×1440）',
   'qa-17-slot-uniform-mobile.png': '80 条祝福均匀散布在全树（固定种子洗牌，不堆顶/不贴边）',
+  'qa-18-full-reveal-mobile.png': '完整版揭幕进行中：大五角星螺旋升到树腰/树顶（9s）',
+  'qa-19-treeA-3d-lit-mobile.png': '树 A 点亮后 3D 环绕（主题 A，拖动旋转提示）',
+  'qa-20-themeB-3d-lit-mobile.png': '第二套主题的 3D 点亮树（与树 A 配色不同）',
 };
 
 /* ------------------------------------------------------------------ *
@@ -600,6 +603,51 @@ function treeTitleOf(snapshot) {
   return `${snapshot.brand} ${snapshot.heroTitle} ${snapshot.title}`;
 }
 
+/** 读取 TreeScene 的公开状态（主题 / 树形 / 3D 环绕 / 揭幕） */
+async function readSceneInfo() {
+  return evaluate(String.raw`(() => {
+    const s = window.__treeScene;
+    if (!s) return { exists: false };
+    const shape = s.variant && s.variant.shape ? s.variant.shape : {};
+    return {
+      exists: true,
+      mode: s.mode || '',
+      themeId: (s.theme && s.theme.id) || '',
+      tiers: shape.tiers,
+      radius: shape.radius,
+      orbitEnabled: Boolean(s.orbit && s.orbit.enabled),
+      orbitPaused: Boolean(s.orbit && s.orbit.paused),
+      orbitYaw: s.orbit ? Number(s.orbit.yaw) : null,
+      revealShort: s.reveal ? Boolean(s.reveal.short) : null,
+      hasReveal: Boolean(s.reveal),
+    };
+  })()`);
+}
+
+async function waitScene() {
+  await waitForExpr(String.raw`Boolean(window.__treeScene && window.__treeScene.theme)`, {
+    timeout: 20000,
+    label: 'TreeScene 已创建（theme 可读）',
+  });
+}
+
+/** 读取「拖动旋转 · 双击回正」提示状态 */
+async function readOrbitHint() {
+  return evaluate(String.raw`(() => {
+    const node = document.getElementById('orbit-hint');
+    if (!node) return { exists: false };
+    const style = getComputedStyle(node);
+    const rect = node.getBoundingClientRect();
+    return {
+      exists: true,
+      hidden: Boolean(node.hidden),
+      text: (node.textContent || '').trim(),
+      display: style.display,
+      visible: !node.hidden && style.display !== 'none' && style.visibility !== 'hidden' && rect.height > 0,
+    };
+  })()`);
+}
+
 /* ------------------------------------------------------------------ *
  * A0：点亮前服务启动 + API 基础契约
  * ------------------------------------------------------------------ */
@@ -1020,6 +1068,40 @@ async function phaseSlotOrderScreenshot() {
 }
 
 /* ------------------------------------------------------------------ *
+ * A3c：完整版揭幕截图（9s：大五角星螺旋升到树顶 → 整树点亮）
+ * ------------------------------------------------------------------ */
+
+async function phaseFullRevealScreenshot(treeAId) {
+  phase('A3c · 完整版揭幕：大五角星螺旋升到树顶（9s）');
+  await setViewport(390, 844, 2, true);
+  await clearIdentity();
+  await gotoTree(treeAId);
+  await waitScene();
+  const started = await evaluate(String.raw`(() => {
+    const s = window.__treeScene;
+    if (!s || typeof s.playReveal !== 'function') return false;
+    s.playReveal({ duration: 9000 });
+    return true;
+  })()`);
+  must(started, '可调用 scene.playReveal({duration:9000}) 播放完整版揭幕', started);
+  await waitForExpr(String.raw`Boolean(window.__treeScene && window.__treeScene.reveal)`, {
+    timeout: 5000,
+    label: '完整版揭幕已开始（scene.reveal 存在）',
+  });
+  const startInfo = await readSceneInfo();
+  expect('完整版揭幕 reveal.short === false', startInfo.revealShort === false, startInfo);
+  expect('完整版揭幕进行中（mode 仍为 dark）', startInfo.mode === 'dark', startInfo.mode);
+  // revealP≈0.36（约 3.2s）时大星升到树腰
+  await sleep(3200);
+  const midInfo = await readSceneInfo();
+  expect('大星上升阶段仍在播放（未结束）', midInfo.hasReveal === true, midInfo);
+  await shot('qa-18-full-reveal-mobile.png');
+  await evaluate(String.raw`(() => { const s = window.__treeScene; if (s && typeof s.setLitInstant === 'function') s.setLitInstant(); return true; })()`);
+  await sleep(300);
+  await gotoLanding();
+}
+
+/* ------------------------------------------------------------------ *
  * A4：树主改名 + 管理页（多树 / 删除）
  * ------------------------------------------------------------------ */
 
@@ -1047,6 +1129,54 @@ async function phaseRenameAndAdmin(treeAId, treeBId, owner, friend, crowd) {
   await gotoTree(treeAId);
   const renamedView = await pageSnapshot();
   expect('树主页面标题联动为「小粉改名的圣诞树」', /小粉改名的圣诞树/.test(treeTitleOf(renamedView)), treeTitleOf(renamedView));
+
+  // 每棵树按 treeId 派生主题 + 树形：同树刷新一致、不同树不同
+  const sceneA1 = await readSceneInfo();
+  must(sceneA1.exists && sceneA1.themeId, '树 A 的 TreeScene 已暴露 theme.id', sceneA1);
+  must(typeof sceneA1.tiers === 'number' && typeof sceneA1.radius === 'number', '树 A 的 variant.shape.tiers/radius 可读', sceneA1);
+  await gotoTree(treeAId);
+  await waitScene();
+  const sceneA2 = await readSceneInfo();
+  expect('同 treeId 刷新后 theme.id 一致', sceneA2.themeId === sceneA1.themeId, { first: sceneA1.themeId, second: sceneA2.themeId });
+  expect(
+    '同 treeId 刷新后树形 tiers/radius 一致',
+    sceneA2.tiers === sceneA1.tiers && sceneA2.radius === sceneA1.radius,
+    { first: [sceneA1.tiers, sceneA1.radius], second: [sceneA2.tiers, sceneA2.radius] }
+  );
+  await gotoTree(treeBId);
+  await waitScene();
+  const sceneB = await readSceneInfo();
+  expect(
+    '不同 treeId 至少 theme 或 shape 不同',
+    sceneB.themeId !== sceneA1.themeId || sceneB.tiers !== sceneA1.tiers || sceneB.radius !== sceneA1.radius,
+    { treeA: [sceneA1.themeId, sceneA1.tiers, sceneA1.radius], treeB: [sceneB.themeId, sceneB.tiers, sceneB.radius] }
+  );
+
+  // 截「两棵不同主题」的 3D 图：若树 B 碰巧与树 A 同一套主题，再种一棵对照树（取到不同主题为止）
+  let extraTreeId = null;
+  if (sceneB.themeId === sceneA1.themeId) {
+    const extraSession = await apiSessionQuiet(undefined);
+    const extra = await apiCreateTree(extraSession.token, '主题对照树');
+    if (extra.status === 201) {
+      const extraId = extra.json.tree.id;
+      await gotoTree(extraId);
+      await waitScene();
+      const extraScene = await readSceneInfo();
+      if (extraScene.themeId !== sceneA1.themeId) {
+        extraTreeId = extraId;
+        expect('主题对照树与树 A 的 theme 不同（保证截图是两套主题）', true, {
+          treeA: sceneA1.themeId,
+          extra: extraScene.themeId,
+        });
+      } else {
+        // 对照树也撞同一主题（概率极低）：删掉它，回退用树 B（树形不同）
+        await http(`/api/admin/tree/${extraId}?key=${encodeURIComponent(ADMIN_KEY)}`, { method: 'DELETE' });
+        expect('主题对照树撞同主题，已回退用树 B 作第二套视觉', true, { treeA: sceneA1.themeId, extra: extraScene.themeId });
+      }
+    } else {
+      expect('创建主题对照树（用于不同主题截图）', false, { status: extra.status, body: extra.json });
+    }
+  }
 
   const admin = await http(`/admin?key=${encodeURIComponent(ADMIN_KEY)}`);
   expect('GET /admin?key= 200', admin.status === 200, admin.status);
@@ -1082,7 +1212,11 @@ async function phaseRenameAndAdmin(treeAId, treeBId, owner, friend, crowd) {
   const adminAfterTreeDelete = await http(`/admin?key=${encodeURIComponent(ADMIN_KEY)}`);
   expect('删除后管理页不再出现该树 id', !adminAfterTreeDelete.text.includes(throwawayId));
 
-  return { treeATotalAfterDelete: 6 };
+  return {
+    treeATotalAfterDelete: 6,
+    extraTreeId,
+    treeAVisual: { themeId: sceneA1.themeId, tiers: sceneA1.tiers, radius: sceneA1.radius },
+  };
 }
 
 /* ------------------------------------------------------------------ *
@@ -1159,11 +1293,12 @@ async function phaseLegacyMigration() {
  * 阶段 B：点亮后（主数据）
  * ------------------------------------------------------------------ */
 
-async function phaseLit(treeAId, treeBId) {
+async function phaseLit(treeAId, treeBId, extraTreeId, treeAVisual) {
   phase('B0 · 用 LIGHT_AT=过去 重启主数据服务');
   const health = await startServer({ LIGHT_AT: LIT_LIGHT_AT }, 'lit');
   must(health.phase === 'lit', '重启后 phase = lit', health.phase);
-  expect('点亮后 trees = 2', health.trees === 2, health.trees);
+  const expectedTrees = extraTreeId ? 3 : 2;
+  expect(`点亮后 trees = ${expectedTrees}`, health.trees === expectedTrees, health.trees);
   expect('点亮后 wishes = 8（树 A 6 + 树 B 2）', health.wishes === 8, health.wishes);
 
   phase('B1 · 点亮后 API：各树全量、写/种树/改名锁定、witness 去重');
@@ -1209,8 +1344,14 @@ async function phaseLit(treeAId, treeBId) {
   expect('揭幕标题为「点亮」', reveal.title === '点亮', reveal.title);
   expect('首屏点亮显示「所有的祝福，一起亮了」', reveal.sub.includes('所有的祝福，一起亮了'), reveal.sub);
   expect('揭幕时 body.is-revealing', reveal.bodyRevealing);
+  await waitForExpr(String.raw`Boolean(window.__treeScene && window.__treeScene.reveal)`, { timeout: 5000, label: '点亮页揭幕已在 scene 中开始' });
+  const revealScene = await readSceneInfo();
+  expect('首次加载点亮页揭幕为短版（reveal.short=true）', revealScene.revealShort === true, revealScene);
   await shot('qa-12-reveal-mobile.png');
   await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 20000, label: '揭幕后自动打开祝福墙' });
+  const orbitOnWall = await readSceneInfo();
+  expect('点亮后 3D 环绕已开启（orbit.enabled=true）', orbitOnWall.orbitEnabled === true, orbitOnWall);
+  expect('打开祝福墙时 3D 环绕暂停（orbit.paused=true）', orbitOnWall.orbitPaused === true, orbitOnWall);
   await waitForExpr(String.raw`Boolean(window.__qaTimeline) && window.__qaTimeline.wallAt !== null`, { timeout: 2500, interval: 50, label: '时间线记录开墙时刻' }).catch(() => {});
   const timeline = await evaluate(String.raw`(() => {
     const data = window.__qaTimeline || {};
@@ -1245,6 +1386,38 @@ async function phaseLit(treeAId, treeBId) {
   await expectNoHorizontalScroll('树 A 点亮后（390×844）');
   await shot('qa-13-wall-lit-mobile.png');
 
+  // 关闭墙 → 3D 环绕恢复 + 「拖动旋转 · 双击回正」提示 + 拖动/双击交互
+  await evaluate(String.raw`document.getElementById('btn-wall-back').click(), true`);
+  await waitForExpr(String.raw`document.getElementById('wall').hidden`, { timeout: 8000, label: '关闭树 A 祝福墙' });
+  await sleep(500);
+  const orbitResumed = await readSceneInfo();
+  expect('关闭祝福墙后 3D 环绕恢复（orbit.paused=false）', orbitResumed.orbitPaused === false, orbitResumed);
+  expect('关闭祝福墙后 3D 环绕仍开启', orbitResumed.orbitEnabled === true, orbitResumed);
+  const hintA = await readOrbitHint();
+  expect('3D 环绕提示可见且文案为「拖动旋转 · 双击回正」', hintA.exists && hintA.visible && /拖动旋转/.test(hintA.text) && /双击回正/.test(hintA.text), hintA);
+  await expectNoHorizontalScroll('树 A 点亮后 3D（390×844）');
+  await shot('qa-19-treeA-3d-lit-mobile.png');
+  const yawBefore = (await readSceneInfo()).orbitYaw;
+  await evaluate(String.raw`(() => {
+    const canvas = document.getElementById('tree-canvas');
+    const base = { bubbles: true, cancelable: true, view: window, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+    canvas.dispatchEvent(new PointerEvent('pointerdown', { ...base, clientX: 170, clientY: 430 }));
+    canvas.dispatchEvent(new PointerEvent('pointermove', { ...base, clientX: 300, clientY: 430 }));
+    canvas.dispatchEvent(new PointerEvent('pointerup', { ...base, clientX: 300, clientY: 430 }));
+    return true;
+  })()`);
+  await sleep(200);
+  const yawAfterDrag = (await readSceneInfo()).orbitYaw;
+  expect('拖动 canvas 后 orbit.yaw 发生变化', Math.abs(yawAfterDrag - yawBefore) > 0.1, { before: yawBefore, after: yawAfterDrag });
+  await evaluate(String.raw`(() => {
+    const canvas = document.getElementById('tree-canvas');
+    canvas.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, view: window }));
+    return true;
+  })()`);
+  await sleep(150);
+  const yawAfterDbl = (await readSceneInfo()).orbitYaw;
+  expect('双击 canvas 后 orbit.yaw 回到 0', Math.abs(yawAfterDbl) < 0.08, { yaw: yawAfterDbl });
+
   phase('B3 · 第二棵树点亮后：各自全量、数据隔离');
   await clearIdentity();
   await gotoTree(treeBId);
@@ -1267,9 +1440,107 @@ async function phaseLit(treeAId, treeBId) {
   await expectNoHorizontalScroll('树 B 点亮后（390×844）');
   await shot('qa-14-treeB-lit-mobile.png');
 
-  phase('B4 · 点亮后桌面 1280×800');
+  // 树 B：关闭墙 → 3D 环绕恢复 → 第二套主题截图（与树 A 不同）
+  await evaluate(String.raw`document.getElementById('btn-wall-back').click(), true`);
+  await waitForExpr(String.raw`document.getElementById('wall').hidden`, { timeout: 8000, label: '关闭树 B 祝福墙' });
+  await sleep(500);
+  const orbitB = await readSceneInfo();
+  expect('树 B 关闭祝福墙后 3D 环绕恢复', orbitB.orbitPaused === false && orbitB.orbitEnabled === true, orbitB);
+  const hintB = await readOrbitHint();
+  expect('树 B 3D 环绕提示可见', hintB.exists && hintB.visible, hintB);
+
+  // 3D 环绕下点树上的挂饰：按 getSlotPoint 的投影坐标点击 → 开墙 + 卡片 .is-flash
+  const treeBLit = await http(`/api/tree/${treeBId}`);
+  const targetWish = treeBLit.json?.wishes?.[0];
+  must(targetWish && targetWish.id, '树 B 点亮后能拿到一条祝福用于点击联动', treeBLit.json?.wishes?.length);
+  await evaluate(String.raw`(() => {
+    window.__qaFlash = { seen: false, id: null };
+    const grid = document.getElementById('wall-grid');
+    if (window.__qaFlashObserver) window.__qaFlashObserver.disconnect();
+    window.__qaFlashObserver = new MutationObserver((mutations) => {
+      for (const mutation of mutations) {
+        const node = mutation.target;
+        if (!node || !node.classList) continue;
+        if (node.classList.contains('is-flash')) {
+          window.__qaFlash.seen = true;
+          window.__qaFlash.id = node.dataset ? node.dataset.id || null : null;
+        }
+      }
+    });
+    window.__qaFlashObserver.observe(grid, { subtree: true, attributes: true, attributeFilter: ['class'] });
+    return true;
+  })()`);
+  const clickInfo = await evaluate(String.raw`(() => {
+    const scene = window.__treeScene;
+    if (!scene || typeof scene.getSlotPoint !== 'function') return { ok: false, reason: 'no scene' };
+    const point = scene.getSlotPoint(${Number(targetWish.slot) || 0});
+    if (!point) return { ok: false, reason: 'no point' };
+    const canvas = document.getElementById('tree-canvas');
+    canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: point.x, clientY: point.y }));
+    return { ok: true, point };
+  })()`);
+  must(clickInfo.ok, '3D 环绕下可用 getSlotPoint 计算挂饰屏幕坐标', clickInfo);
+  await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 10000, label: '点击 3D 树上的挂饰后祝福墙打开' });
+  const orbitAfterTreeClick = await readSceneInfo();
+  expect('点击挂饰开墙后 3D 环绕暂停', orbitAfterTreeClick.orbitPaused === true, orbitAfterTreeClick);
+  await waitForExpr(String.raw`Boolean(window.__qaFlash) && window.__qaFlash.seen === true`, {
+    timeout: 6000,
+    interval: 100,
+    label: '点树挂饰后卡片出现 .is-flash 高亮',
+  });
+  // 墙会因 refreshState 二次 renderWall 重绘，等卡片重新渲染出来再断言
+  let flash = null;
+  const flashDeadline = Date.now() + 6000;
+  while (Date.now() < flashDeadline) {
+    flash = await evaluate(String.raw`(() => ({
+      flash: window.__qaFlash || { seen: false, id: null },
+      cardExists: Boolean(document.querySelector('.wish-card[data-id="${targetWish.id}"]')),
+      cardText: (document.querySelector('.wish-card[data-id="${targetWish.id}"] .wish-text') || {}).textContent || null,
+      cardCount: document.querySelectorAll('#wall-grid .wish-card').length,
+    }))()`);
+    if (flash.cardExists && flash.cardText === targetWish.wish) break;
+    await sleep(200);
+  }
+  expect('3D 点击联动高亮的是对应卡片', flash.flash.seen && flash.flash.id === targetWish.id, flash.flash);
+  expect('3D 点击联动卡片存在且文字正确', flash.cardExists && flash.cardText === targetWish.wish, flash);
+  await evaluate(String.raw`document.getElementById('btn-wall-back').click(), true`);
+  await waitForExpr(String.raw`document.getElementById('wall').hidden`, { timeout: 8000, label: '关闭 3D 点击联动的祝福墙' });
+  await sleep(400);
+  const orbitAfterClose2 = await readSceneInfo();
+  expect('关闭墙后 3D 环绕再次恢复', orbitAfterClose2.orbitPaused === false, orbitAfterClose2);
+
+  // 两套主题的 3D 截图：优先用「主题对照树」（treeB 与 treeA 同主题时创建），否则用树 B
+  const shotTreeId = extraTreeId || treeBId;
+  if (shotTreeId !== treeBId) {
+    await gotoTree(shotTreeId);
+    await waitForExpr(String.raw`!document.getElementById('reveal').hidden || !document.getElementById('wall').hidden`, {
+      timeout: 25000,
+      label: '主题对照树点亮页加载',
+    });
+    await sleep(300);
+    if (await evaluate(String.raw`!document.getElementById('reveal').hidden`)) {
+      await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 20000, label: '主题对照树揭幕后自动开墙' });
+    }
+    await evaluate(String.raw`document.getElementById('btn-wall-back').click(), true`);
+    await waitForExpr(String.raw`document.getElementById('wall').hidden`, { timeout: 8000, label: '关闭主题对照树祝福墙' });
+    await sleep(500);
+  }
+  const shotScene = await readSceneInfo();
+  expect(
+    '第二套主题的 3D 截图树与树 A 视觉不同（theme 或 shape）',
+    shotScene.themeId !== treeAVisual.themeId || shotScene.tiers !== treeAVisual.tiers || shotScene.radius !== treeAVisual.radius,
+    { treeA: treeAVisual, shotTree: shotScene }
+  );
+  const hintShot = await readOrbitHint();
+  expect('第二套主题的 3D 环绕提示可见', hintShot.exists && hintShot.visible, hintShot);
+  await expectNoHorizontalScroll('第二套主题点亮后 3D（390×844）');
+  await shot('qa-20-themeB-3d-lit-mobile.png');
+
+  phase('B4 · 点亮后桌面 1280×800（3D 环绕）');
   await setViewport(1280, 800, 1, false);
   await sleep(900);
+  const orbitDesktop = await readSceneInfo();
+  expect('桌面端点亮后 3D 环绕仍开启', orbitDesktop.orbitEnabled === true, orbitDesktop);
   await expectNoHorizontalScroll('点亮后（1280×800）');
   await shot('qa-15-lit-desktop.png');
   assertPhaseClean('点亮后（页面）');
@@ -1374,16 +1645,17 @@ async function main() {
 
   await connectBrowser();
   try {
-    await startServer({ RATE_LIMIT_PER_HOUR: '500' }, 'growing');
+    await startServer({ RATE_LIMIT_PER_HOUR: '500', MAX_TREES_PER_IP_HOUR: '50' }, 'growing');
     await phaseApiBasics();
 
     const planted = await phasePlantTree();
     const friend = await phaseFriendFlow(planted.treeAId);
     const seeded = await phaseIsolation(planted.treeAId, friend.treeBId, planted, friend);
     await phaseSlotOrderScreenshot();
-    await phaseRenameAndAdmin(planted.treeAId, friend.treeBId, planted, friend, seeded.crowd);
+    await phaseFullRevealScreenshot(planted.treeAId);
+    const adminInfo = await phaseRenameAndAdmin(planted.treeAId, friend.treeBId, planted, friend, seeded.crowd);
     await phaseLegacyMigration();
-    await phaseLit(planted.treeAId, friend.treeBId);
+    await phaseLit(planted.treeAId, friend.treeBId, adminInfo.extraTreeId, adminInfo.treeAVisual);
   } catch (error) {
     expect(`执行中断：${error.message.split('\n')[0]}`, false, error.message);
     try {

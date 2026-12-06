@@ -527,6 +527,35 @@ body[data-page="tree"] .page--landing {
   display: none !important;
 }
 
+/* 点亮后的 3D 环绕提示（hero-actions 上方一行小字） */
+.orbit-hint {
+  margin: 18px 0 0;
+  font-size: 10.5px;
+  line-height: 1.6;
+  letter-spacing: 0.16em;
+  color: rgba(185, 199, 220, 0.62);
+  pointer-events: none;
+  user-select: none;
+}
+
+.orbit-hint:not([hidden]) {
+  animation: fadeIn 0.5s var(--ease) both;
+}
+
+body.is-wall-open .orbit-hint,
+body.is-locked .orbit-hint,
+body.is-revealing .orbit-hint {
+  opacity: 0;
+}
+
+@media (max-width: 900px) {
+  .orbit-hint {
+    margin-top: 14px;
+    font-size: 10px;
+    letter-spacing: 0.14em;
+  }
+}
+
 /* 结果页：朋友转化按钮和分享卡之间的节奏 */
 #result .btn-block.btn-primary {
   margin-top: 4px;

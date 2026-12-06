@@ -86,6 +86,276 @@ const PALETTES = {
 const NEEDLES_LIT = ['#edf7ff', '#b9d6f2', '#e0e5fb', '#a7b9db', '#fff8ed', '#c9e0eb', '#a0c1dc'];
 const NEEDLES_DARK = ['#0f1e30', '#142538', '#112031', '#1a2d44', '#1f3650', '#0d1a2b', '#2a4767'];
 
+/* ------------------------------------------------------------------ *
+ * 每棵树不一样的「主题 + 形态」
+ * 由 treeId 哈希决定，同一棵树每次打开都一致，不同树颜色/形态不同。
+ * ------------------------------------------------------------------ */
+
+const THEMES = [
+  {
+    id: 'ice',
+    sky: ['#02050d', '#050c19', '#0a1526', '#060d19'],
+    wash: [70, 112, 164],
+    ground: [198, 220, 246],
+    needlesLit: NEEDLES_LIT,
+    needlesDark: NEEDLES_DARK,
+    ribbonA: [
+      [7, 'rgba(128,187,255,.035)'],
+      [4, 'rgba(149,201,255,.075)'],
+      [2, 'rgba(179,225,255,.28)'],
+      [0.8, 'rgba(239,255,255,.48)'],
+    ],
+    ribbonB: [
+      [2.6, 'rgba(240,195,132,.09)'],
+      [0.9, 'rgba(249,216,163,.36)'],
+      [0.35, 'rgba(255,241,197,.6)'],
+    ],
+    fairyWarm: '#ffe6ae',
+    fairyCool: '#e2f4ff',
+    starCore: ['#ffe8a8', '#fff8da'],
+    starGlow: [255, 247, 218],
+    ray: [255, 240, 190],
+    beam: [221, 239, 255],
+    snowCool: '#dcebff',
+    snowWarm: '#ffe9c6',
+    ambientWarm: [255, 222, 168],
+    ambientCool: [150, 195, 255],
+  },
+  {
+    id: 'ember',
+    sky: ['#070409', '#12090d', '#1e1117', '#0b0609'],
+    wash: [150, 90, 70],
+    ground: [246, 214, 196],
+    needlesLit: ['#fff4e2', '#ffd9a8', '#f0bd85', '#ffe9cc', '#fff9ef', '#e3ab72', '#ffd7a0'],
+    needlesDark: ['#1a1010', '#241416', '#1c1012', '#2a1818', '#301b1a', '#170d0e', '#3a2420'],
+    ribbonA: [
+      [7, 'rgba(255,170,90,.04)'],
+      [4, 'rgba(255,190,120,.08)'],
+      [2, 'rgba(255,214,160,.3)'],
+      [0.8, 'rgba(255,243,220,.5)'],
+    ],
+    ribbonB: [
+      [2.6, 'rgba(255,100,90,.09)'],
+      [0.9, 'rgba(255,150,120,.36)'],
+      [0.35, 'rgba(255,205,180,.6)'],
+    ],
+    fairyWarm: '#ffe2ac',
+    fairyCool: '#ffd0c0',
+    starCore: ['#ffe8b0', '#fff6d8'],
+    starGlow: [255, 224, 176],
+    ray: [255, 220, 170],
+    beam: [255, 214, 190],
+    snowCool: '#ffe9de',
+    snowWarm: '#ffe2b8',
+    ambientWarm: [255, 200, 150],
+    ambientCool: [255, 160, 120],
+  },
+  {
+    id: 'rose',
+    sky: ['#07040a', '#110913', '#1d1024', '#0a060d'],
+    wash: [150, 90, 130],
+    ground: [244, 210, 226],
+    needlesLit: ['#fff2f7', '#ffc9db', '#e8a3bd', '#ffd9e6', '#fffafd', '#d98fab', '#ffbdd4'],
+    needlesDark: ['#1a1016', '#24141c', '#1c1016', '#2a1820', '#301b24', '#170d12', '#3a2432'],
+    ribbonA: [
+      [7, 'rgba(255,160,200,.04)'],
+      [4, 'rgba(255,185,215,.08)'],
+      [2, 'rgba(255,205,230,.3)'],
+      [0.8, 'rgba(255,240,248,.5)'],
+    ],
+    ribbonB: [
+      [2.6, 'rgba(220,225,255,.09)'],
+      [0.9, 'rgba(235,238,255,.36)'],
+      [0.35, 'rgba(250,250,255,.6)'],
+    ],
+    fairyWarm: '#ffe4ee',
+    fairyCool: '#e8eaff',
+    starCore: ['#ffe1ea', '#fff5f8'],
+    starGlow: [255, 214, 230],
+    ray: [255, 220, 235],
+    beam: [240, 230, 255],
+    snowCool: '#f3e8ff',
+    snowWarm: '#ffe6ef',
+    ambientWarm: [255, 200, 220],
+    ambientCool: [200, 190, 255],
+  },
+  {
+    id: 'mint',
+    sky: ['#020807', '#04110e', '#081a15', '#030c09'],
+    wash: [70, 135, 110],
+    ground: [204, 240, 224],
+    needlesLit: ['#effff7', '#b9f0d8', '#8fd6b8', '#d8f7e8', '#f7fffb', '#77c6a4', '#aef0d2'],
+    needlesDark: ['#0d1a17', '#10241f', '#0d1c18', '#152a24', '#18302a', '#0a1512', '#203a32'],
+    ribbonA: [
+      [7, 'rgba(120,235,200,.04)'],
+      [4, 'rgba(150,245,210,.08)'],
+      [2, 'rgba(180,250,225,.28)'],
+      [0.8, 'rgba(235,255,248,.48)'],
+    ],
+    ribbonB: [
+      [2.6, 'rgba(240,210,140,.09)'],
+      [0.9, 'rgba(250,225,165,.36)'],
+      [0.35, 'rgba(255,245,210,.6)'],
+    ],
+    fairyWarm: '#ffe9b0',
+    fairyCool: '#c9ffe8',
+    starCore: ['#e8fff2', '#fbfff8'],
+    starGlow: [214, 255, 232],
+    ray: [210, 255, 230],
+    beam: [220, 255, 240],
+    snowCool: '#e6fff5',
+    snowWarm: '#fff4cc',
+    ambientWarm: [210, 255, 225],
+    ambientCool: [140, 230, 200],
+  },
+  {
+    id: 'violet',
+    sky: ['#04030a', '#0a0716', '#120d26', '#070512'],
+    wash: [110, 90, 170],
+    ground: [220, 210, 246],
+    needlesLit: ['#f6f0ff', '#cfb8ff', '#a98de8', '#e6d9ff', '#fdfaff', '#9176d1', '#c9b3f5'],
+    needlesDark: ['#130f1e', '#181426', '#141020', '#1e1930', '#231d38', '#0f0c18', '#2c2544'],
+    ribbonA: [
+      [7, 'rgba(170,140,255,.04)'],
+      [4, 'rgba(190,165,255,.08)'],
+      [2, 'rgba(210,190,255,.3)'],
+      [0.8, 'rgba(245,240,255,.5)'],
+    ],
+    ribbonB: [
+      [2.6, 'rgba(150,190,255,.09)'],
+      [0.9, 'rgba(180,210,255,.36)'],
+      [0.35, 'rgba(225,240,255,.6)'],
+    ],
+    fairyWarm: '#e9dcff',
+    fairyCool: '#cfe6ff',
+    starCore: ['#f0e6ff', '#fffaff'],
+    starGlow: [228, 210, 255],
+    ray: [225, 205, 255],
+    beam: [228, 240, 255],
+    snowCool: '#eee6ff',
+    snowWarm: '#ffe9f4',
+    ambientWarm: [220, 200, 255],
+    ambientCool: [160, 190, 255],
+  },
+  {
+    id: 'ocean',
+    sky: ['#01060b', '#03101a', '#062033', '#020b13'],
+    wash: [60, 140, 170],
+    ground: [190, 230, 240],
+    needlesLit: ['#effcff', '#a8ecff', '#6cc4e6', '#d6f6ff', '#f8ffff', '#4fa8cc', '#bfefff'],
+    needlesDark: ['#0a1a22', '#0e2430', '#0b1c26', '#122a36', '#15323f', '#08161d', '#1d3a4a'],
+    ribbonA: [
+      [7, 'rgba(120,230,255,.04)'],
+      [4, 'rgba(150,240,255,.08)'],
+      [2, 'rgba(180,250,255,.28)'],
+      [0.8, 'rgba(235,255,255,.5)'],
+    ],
+    ribbonB: [
+      [2.6, 'rgba(170,210,255,.09)'],
+      [0.9, 'rgba(200,225,255,.36)'],
+      [0.35, 'rgba(240,250,255,.6)'],
+    ],
+    fairyWarm: '#d6fff4',
+    fairyCool: '#d8f4ff',
+    starCore: ['#e8fbff', '#ffffff'],
+    starGlow: [210, 245, 255],
+    ray: [210, 240, 255],
+    beam: [220, 245, 255],
+    snowCool: '#e2f7ff',
+    snowWarm: '#dffcef',
+    ambientWarm: [180, 245, 255],
+    ambientCool: [120, 200, 235],
+  },
+  {
+    id: 'copper',
+    sky: ['#0b0607', '#170c0d', '#28151a', '#0e080a'],
+    wash: [180, 110, 90],
+    ground: [255, 220, 200],
+    needlesLit: ['#fff2ea', '#ffd0b8', '#e8a98c', '#ffe4d6', '#fffaf4', '#d18f72', '#ffc9ad'],
+    needlesDark: ['#1c1112', '#261619', '#1e1214', '#2c191a', '#331d1d', '#180e0f', '#3c2624'],
+    ribbonA: [
+      [7, 'rgba(255,150,90,.04)'],
+      [4, 'rgba(255,175,120,.08)'],
+      [2, 'rgba(255,200,160,.3)'],
+      [0.8, 'rgba(255,235,220,.5)'],
+    ],
+    ribbonB: [
+      [2.6, 'rgba(255,120,150,.09)'],
+      [0.9, 'rgba(255,160,180,.36)'],
+      [0.35, 'rgba(255,215,225,.6)'],
+    ],
+    fairyWarm: '#ffd9b0',
+    fairyCool: '#ffc4c9',
+    starCore: ['#ffe3cc', '#fff7ef'],
+    starGlow: [255, 190, 160],
+    ray: [255, 195, 160],
+    beam: [255, 210, 190],
+    snowCool: '#ffe6dc',
+    snowWarm: '#ffdcc0',
+    ambientWarm: [255, 180, 140],
+    ambientCool: [255, 130, 110],
+  },
+  {
+    id: 'frost',
+    sky: ['#05070b', '#0a0e14', '#121a24', '#070b10'],
+    wash: [140, 170, 200],
+    ground: [235, 242, 250],
+    needlesLit: ['#ffffff', '#dbe8f7', '#b9cce4', '#edf4ff', '#ffffff', '#a9bdd8', '#d9e8fa'],
+    needlesDark: ['#121820', '#17202a', '#141b24', '#1d2834', '#212e3c', '#0f141b', '#2b3a4c'],
+    ribbonA: [
+      [7, 'rgba(200,220,255,.04)'],
+      [4, 'rgba(215,230,255,.08)'],
+      [2, 'rgba(230,240,255,.3)'],
+      [0.8, 'rgba(255,255,255,.55)'],
+    ],
+    ribbonB: [
+      [2.6, 'rgba(160,220,255,.09)'],
+      [0.9, 'rgba(190,235,255,.36)'],
+      [0.35, 'rgba(235,250,255,.6)'],
+    ],
+    fairyWarm: '#fff3d6',
+    fairyCool: '#e6f4ff',
+    starCore: ['#fff9e8', '#ffffff'],
+    starGlow: [255, 250, 230],
+    ray: [255, 250, 230],
+    beam: [240, 248, 255],
+    snowCool: '#ffffff',
+    snowWarm: '#fff2d8',
+    ambientWarm: [255, 248, 230],
+    ambientCool: [200, 225, 255],
+  },
+];
+
+function hashSeed(input) {
+  const str = String(input || 'xmas');
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/** 由 treeId 稳定派生：主题配色 + 树形参数 */
+function makeVariant(seedStr) {
+  const h = hashSeed(seedStr);
+  const rng = mulberry32(h ^ 0x9e3779b9);
+  const theme = THEMES[Math.floor(rng() * THEMES.length) % THEMES.length];
+  return {
+    seedId: String(seedStr || 'xmas'),
+    theme,
+    shape: {
+      seed: h,
+      tiers: 26 + Math.floor(rng() * 6),
+      radius: 172 + rng() * 16,
+      twist: 2.32 + rng() * 0.24,
+      turnsA: 3.9 + rng() * 0.6,
+      turnsB: 4.4 + rng() * 0.7,
+      starSize: 12 + rng() * 4,
+    },
+  };
+}
+
 /* 树体在局部坐标系里的关键高度 */
 const CROWN_Y = 104;
 const FOOT_Y = 548;
@@ -288,22 +558,23 @@ function onBranch(b, f) {
   };
 }
 
-function buildGeometry() {
-  const rng = mulberry32(20261224);
+function buildGeometry(variant) {
+  const shape = variant.shape;
+  const rng = mulberry32(shape.seed ^ 0x51ed270b);
   const between = (a, b) => a + rng() * (b - a);
   const gauss = () => rng() + rng() + rng() - 1.5;
 
   const branches = [];
-  const TIERS = 30;
+  const TIERS = shape.tiers;
 
   for (let tier = 0; tier < TIERS; tier++) {
     const u = (tier + 0.3) / TIERS;
-    const half = 8 + 182 * Math.pow(u, 0.95);
+    const half = 8 + shape.radius * Math.pow(u, 0.95);
     const y = CROWN_Y + u * (FOOT_Y - CROWN_Y - 26);
     const n = 11 + Math.floor(u * 9);
 
     for (let j = 0; j < n; j++) {
-      const a = (j / n) * TAU + tier * 2.399 + between(-0.1, 0.1);
+      const a = (j / n) * TAU + tier * shape.twist + between(-0.1, 0.1);
       const radius = half * between(0.72, 1.06);
       const z = Math.sin(a) * radius;
       const x = Math.cos(a) * radius;
@@ -325,6 +596,7 @@ function buildGeometry() {
         const len = between(3, 9) * (1.2 - 0.44 * f) * (1 + 0.26 * u);
         const side = rng() < 0.5 ? -1 : 1;
         arm.needles.push({
+          f,
           px: x * f + gauss() * 3.2,
           py: y + arm.drop * Math.pow(f, 0.83) - 11 * f * f * f + z * f * 0.16 + gauss() * 2.9,
           dx: Math.cos(a) * len * (0.2 + rng() * 0.6) + side * len * 0.5,
@@ -369,9 +641,9 @@ function buildGeometry() {
   /* 两条丝带 + 一条小灯串 */
   const wires = [];
   const wireDefs = [
-    { turns: 4.15, offset: -0.62 },
-    { turns: 4.8, offset: 1.95 },
-    { turns: 4.4, offset: 0.7 },
+    { turns: shape.turnsA, offset: -0.62 },
+    { turns: shape.turnsB, offset: 1.95 },
+    { turns: (shape.turnsA + shape.turnsB) / 2 + 0.1, offset: 0.7 },
   ];
   for (const def of wireDefs) {
     const points = [];
@@ -512,23 +784,16 @@ function strokeRuns(ctx, points, filter, layers, alphaScale) {
   ctx.globalAlpha = 1;
 }
 
-function drawRibbons(ctx, wires) {
-  const blue = [
-    [7, 'rgba(128,187,255,.035)'],
-    [4, 'rgba(149,201,255,.075)'],
-    [2, 'rgba(179,225,255,.28)'],
-    [0.8, 'rgba(239,255,255,.48)'],
-  ];
-  const gold = [
-    [2.6, 'rgba(240,195,132,.09)'],
-    [0.9, 'rgba(249,216,163,.36)'],
-    [0.35, 'rgba(255,241,197,.6)'],
-  ];
+function drawRibbons(ctx, wires, theme) {
+  const strandA = theme.ribbonA;
+  const strandB = theme.ribbonB;
+  const beadA = theme.needlesLit[0] || '#f2ffff';
+  const beadB = theme.starCore[0] || '#ffeabc';
 
-  strokeRuns(ctx, wires[0], (p) => !p.front, blue, 0.34);
-  strokeRuns(ctx, wires[0], (p) => p.front, blue, 1);
-  strokeRuns(ctx, wires[1], (p) => !p.front, gold, 0.32);
-  strokeRuns(ctx, wires[1], (p) => p.front, gold, 1);
+  strokeRuns(ctx, wires[0], (p) => !p.front, strandA, 0.34);
+  strokeRuns(ctx, wires[0], (p) => p.front, strandA, 1);
+  strokeRuns(ctx, wires[1], (p) => !p.front, strandB, 0.32);
+  strokeRuns(ctx, wires[1], (p) => p.front, strandB, 1);
 
   // 珠子
   for (let strand = 0; strand < 2; strand++) {
@@ -536,7 +801,7 @@ function drawRibbons(ctx, wires) {
     for (let i = 3; i < list.length; i += 7) {
       const p = list[i];
       ctx.globalAlpha = p.front ? 0.85 : 0.28;
-      ctx.fillStyle = strand === 0 ? '#f2ffff' : '#ffeabc';
+      ctx.fillStyle = strand === 0 ? beadA : beadB;
       ctx.fillRect(p.x - 0.55, p.y - 0.6, 1.15, 1.25);
     }
   }
@@ -568,7 +833,9 @@ export class TreeScene {
         (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
     );
 
-    this.geo = buildGeometry();
+    this.variant = makeVariant(opts.seed || '20261224');
+    this.theme = this.variant.theme;
+    this.geo = buildGeometry(this.variant);
     this.sprites = { dark: {}, lit: {} };
     this.ornaments = [];
     this.drawList = [];
@@ -577,6 +844,22 @@ export class TreeScene {
     this.bursts = [];
     this.pulseAt = 0;
     this.reveal = null;
+
+    // 点亮后的 3D 环绕
+    this.orbit = {
+      enabled: false,
+      paused: false,
+      model: null,
+      yaw: 0,
+      auto: true,
+      dragging: false,
+      lastX: 0,
+      lastY: 0,
+      moved: 0,
+      lastInteract: 0,
+      flash: 0,
+      lastNow: 0,
+    };
 
     this.W = 0;
     this.H = 0;
@@ -590,9 +873,14 @@ export class TreeScene {
     this._onVisibility = this._onVisibility.bind(this);
     this._onClick = this._onClick.bind(this);
     this._onMove = this._onMove.bind(this);
+    this._onDown = this._onDown.bind(this);
+    this._onUp = this._onUp.bind(this);
+    this._onDblClick = this._onDblClick.bind(this);
+    this._onWheel = this._onWheel.bind(this);
 
     this._buildSprites();
     this.resize();
+    if (this.mode === 'lit' && !this.reducedMotion) this.setOrbitEnabled(true);
 
     this._running = false;
     this._lastFrame = 0;
@@ -602,6 +890,11 @@ export class TreeScene {
     document.addEventListener('visibilitychange', this._onVisibility);
     canvas.addEventListener('click', this._onClick);
     canvas.addEventListener('pointermove', this._onMove);
+    canvas.addEventListener('pointerdown', this._onDown);
+    canvas.addEventListener('pointerup', this._onUp);
+    canvas.addEventListener('pointercancel', this._onUp);
+    canvas.addEventListener('dblclick', this._onDblClick);
+    canvas.addEventListener('wheel', this._onWheel, { passive: true });
 
     this._startLoop();
   }
@@ -611,11 +904,48 @@ export class TreeScene {
   setMode(mode) {
     if (this.reveal) this._finishReveal();
     this.mode = mode === 'lit' ? 'lit' : 'dark';
-    if (this.mode === 'lit') this.bursts.push({ start: performance.now() + 260 });
+    if (this.mode === 'lit') {
+      this.bursts.push({ start: performance.now() + 260 });
+      if (!this.reducedMotion) this.setOrbitEnabled(true);
+    } else {
+      this.setOrbitEnabled(false);
+    }
   }
 
   setLitInstant() {
     this.setMode('lit');
+  }
+
+  /** 开启/关闭点亮后的 3D 环绕展示 */
+  setOrbitEnabled(enabled) {
+    const next = Boolean(enabled);
+    if (this.orbit.enabled === next) return;
+    this.orbit.enabled = next;
+    if (next) {
+      if (!this.orbit.model) this._buildOrbitModel();
+      this.orbit.flash = performance.now();
+      this.orbit.lastInteract = performance.now();
+    } else {
+      this.orbit.dragging = false;
+    }
+  }
+
+  isOrbitEnabled() {
+    return this.orbit.enabled;
+  }
+
+  /** 暂时停掉渲染（例如打开祝福墙时），恢复后继续 */
+  pause() {
+    this.orbit.paused = true;
+    this._running = false;
+    if (this._raf) cancelAnimationFrame(this._raf);
+    this._raf = null;
+  }
+
+  resume() {
+    if (!this.orbit.paused) return;
+    this.orbit.paused = false;
+    this._startLoop();
   }
 
   setGrowth(g) {
@@ -687,6 +1017,8 @@ export class TreeScene {
     this.reveal = {
       start: performance.now(),
       duration: Math.max(2600, duration),
+      short: duration < 6000,
+      arrived: false,
       resolve: resolveReveal,
       promise,
     };
@@ -700,6 +1032,10 @@ export class TreeScene {
   getSlotPoint(slot) {
     const s = this._slotFor(slot);
     if (!s) return null;
+    if (this.orbit.enabled && this.mode === 'lit' && !this.reveal && this.orbit.model) {
+      const q = this._orbitPoint(s.x, s.y - s.z * 0.16, s.z);
+      return { x: q.sx, y: q.sy };
+    }
     return { x: this.X + s.x * this.S, y: this.Y0 + s.y * this.S };
   }
 
@@ -735,6 +1071,11 @@ export class TreeScene {
     document.removeEventListener('visibilitychange', this._onVisibility);
     this.canvas.removeEventListener('click', this._onClick);
     this.canvas.removeEventListener('pointermove', this._onMove);
+    this.canvas.removeEventListener('pointerdown', this._onDown);
+    this.canvas.removeEventListener('pointerup', this._onUp);
+    this.canvas.removeEventListener('pointercancel', this._onUp);
+    this.canvas.removeEventListener('dblclick', this._onDblClick);
+    this.canvas.removeEventListener('wheel', this._onWheel);
   }
 
   static drawPreview(canvas, { shape = 'ball', color = 'gold', size = 120, mode = 'lit' } = {}) {
@@ -812,14 +1153,16 @@ export class TreeScene {
     const cv = makeCanvas(W * dpr, H * dpr);
     const c = cv.getContext('2d');
     c.scale(dpr, dpr);
-    const rng = mulberry32(77219);
+    const theme = this.theme;
+    const rng = mulberry32((this.variant.shape.seed ^ 0x77219) >>> 0);
     const between = (a, b) => a + rng() * (b - a);
+    const rgba = (rgb, a) => `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a})`;
 
     const sky = c.createLinearGradient(0, 0, 0, H);
-    sky.addColorStop(0, '#02050d');
-    sky.addColorStop(0.42, '#050c19');
-    sky.addColorStop(0.8, '#0a1526');
-    sky.addColorStop(1, '#060d19');
+    sky.addColorStop(0, theme.sky[0]);
+    sky.addColorStop(0.42, theme.sky[1]);
+    sky.addColorStop(0.8, theme.sky[2]);
+    sky.addColorStop(1, theme.sky[3]);
     c.fillStyle = sky;
     c.fillRect(0, 0, W, H);
 
@@ -836,19 +1179,20 @@ export class TreeScene {
     };
 
     wash(X, Y0 + 300 * S, 430 * S, [
-      [0, 'rgba(70,112,164,.20)'],
-      [0.4, 'rgba(46,82,126,.12)'],
-      [0.78, 'rgba(24,46,78,.05)'],
-      [1, 'rgba(20,40,70,0)'],
+      [0, rgba(theme.wash, 0.22)],
+      [0.4, rgba(theme.wash, 0.12)],
+      [0.78, rgba(theme.wash, 0.05)],
+      [1, rgba(theme.wash, 0)],
     ], 1.25, 1);
 
     // 星星
     const starCount = Math.round(Math.min(1200, (W * H) / 1100));
+    const starTint = theme.ambientCool;
     for (let i = 0; i < starCount; i++) {
       const x = rng() * W;
       const y = rng() * H * 0.9;
       const r = between(0.35, 1.5);
-      c.fillStyle = `rgba(184,216,255,${between(0.05, 0.42).toFixed(3)})`;
+      c.fillStyle = rgba(starTint, between(0.05, 0.42).toFixed(3));
       c.fillRect(x, y, r, r);
     }
     // 少量亮星
@@ -856,19 +1200,19 @@ export class TreeScene {
       const x = rng() * W;
       const y = rng() * H * 0.55;
       wash(x, y, between(1.4, 5), [
-        [0, 'rgba(220,236,255,.35)'],
-        [0.5, 'rgba(180,210,255,.12)'],
-        [1, 'rgba(160,200,255,0)'],
+        [0, rgba(theme.ambientCool, 0.35)],
+        [0.5, rgba(theme.ambientCool, 0.12)],
+        [1, rgba(theme.ambientCool, 0)],
       ]);
     }
 
     // 地平线的雪地
     const gy = Y0 + 556 * S;
     wash(X, gy, 370 * S, [
-      [0, 'rgba(198,220,246,.28)'],
-      [0.38, 'rgba(128,158,196,.15)'],
-      [0.72, 'rgba(70,100,140,.06)'],
-      [1, 'rgba(50,80,120,0)'],
+      [0, rgba(theme.ground, 0.28)],
+      [0.38, rgba(theme.ground, 0.15)],
+      [0.72, rgba(theme.ground, 0.06)],
+      [1, rgba(theme.ground, 0)],
     ], 1.6, 0.28);
 
     for (let i = 0; i < 3200; i++) {
@@ -879,7 +1223,7 @@ export class TreeScene {
       if (fall <= 0.02) continue;
       const y = gy + dy;
       const r = between(0.3, 1.2);
-      c.fillStyle = `rgba(202,221,243,${(between(0.06, 0.34) * fall).toFixed(3)})`;
+      c.fillStyle = rgba(theme.ground, (between(0.06, 0.34) * fall).toFixed(3));
       c.fillRect(x, y, r * 1.8, r * 0.7);
     }
 
@@ -915,6 +1259,10 @@ export class TreeScene {
   _drawTree(c, mode) {
     const lit = mode === 'lit';
     const { wires, branches } = this.geo;
+    const theme = this.theme;
+    const spineLit = hexToRgb(theme.needlesLit[4] || '#cbd8e6');
+    const spineDark = [56, 88, 124];
+    const frostColor = theme.needlesLit[0] || '#f6fbff';
 
     c.save();
     c.lineCap = 'round';
@@ -923,8 +1271,8 @@ export class TreeScene {
     if (lit) {
       // 针叶背后的柔光，把「线」聚成「团」，树看起来更厚
       const inner = c.createRadialGradient(0, 300, 8, 0, 330, 220);
-      inner.addColorStop(0, 'rgba(208,230,255,.10)');
-      inner.addColorStop(0.5, 'rgba(170,205,245,.05)');
+      inner.addColorStop(0, `rgba(${theme.ambientWarm[0]},${theme.ambientWarm[1]},${theme.ambientWarm[2]},.10)`);
+      inner.addColorStop(0.5, `rgba(${theme.ambientCool[0]},${theme.ambientCool[1]},${theme.ambientCool[2]},.05)`);
       inner.addColorStop(1, 'rgba(150,190,240,0)');
       c.fillStyle = inner;
       c.fillRect(-230, 80, 460, 500);
@@ -937,12 +1285,12 @@ export class TreeScene {
       c.beginPath();
       pts.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)));
       c.strokeStyle = lit
-        ? `rgba(174,199,222,${(0.14 + 0.28 * b.shade).toFixed(3)})`
-        : `rgba(56,88,124,${(0.16 + 0.24 * b.shade).toFixed(3)})`;
+        ? `rgba(${spineLit[0]},${spineLit[1]},${spineLit[2]},${(0.14 + 0.28 * b.shade).toFixed(3)})`
+        : `rgba(${spineDark[0]},${spineDark[1]},${spineDark[2]},${(0.16 + 0.24 * b.shade).toFixed(3)})`;
       c.lineWidth = lit ? 0.7 : 0.8;
       c.stroke();
 
-      const palette = lit ? NEEDLES_LIT : NEEDLES_DARK;
+      const palette = lit ? theme.needlesLit : theme.needlesDark;
       for (const n of b.needles) {
         const midX = n.px + n.dx * 0.46;
         const midY = n.py + n.dy * 0.46;
@@ -962,7 +1310,7 @@ export class TreeScene {
 
         if (lit && n.frost && b.z > 0) {
           c.globalAlpha = 0.4;
-          c.fillStyle = '#f6fbff';
+          c.fillStyle = frostColor;
           c.fillRect(tipX, tipY, 0.85, 0.85);
         }
       }
@@ -972,13 +1320,13 @@ export class TreeScene {
     if (lit) {
       c.globalCompositeOperation = 'lighter';
       const glow = c.createRadialGradient(0, 330, 10, 0, 320, 210);
-      glow.addColorStop(0, 'rgba(255,238,202,.10)');
-      glow.addColorStop(0.55, 'rgba(150,190,240,.05)');
+      glow.addColorStop(0, `rgba(${theme.ambientWarm[0]},${theme.ambientWarm[1]},${theme.ambientWarm[2]},.10)`);
+      glow.addColorStop(0.55, `rgba(${theme.ambientCool[0]},${theme.ambientCool[1]},${theme.ambientCool[2]},.05)`);
       glow.addColorStop(1, 'rgba(120,160,220,0)');
       c.fillStyle = glow;
       c.fillRect(-230, 90, 460, 480);
 
-      drawRibbons(c, wires);
+      drawRibbons(c, wires, theme);
       c.globalCompositeOperation = 'source-over';
 
       for (const gift of GIFTS) drawGift(c, gift, 1);
@@ -1049,22 +1397,71 @@ export class TreeScene {
     this.reveal = null;
     this.mode = 'lit';
     this.bursts.push({ start: performance.now() + 280 });
+    if (!this.reducedMotion) this.setOrbitEnabled(true);
     if (r) r.resolve();
   }
 
   /* ---------------- 内部：交互 ---------------- */
 
+  _orbitActive() {
+    return this.orbit.enabled && this.mode === 'lit' && !this.reveal;
+  }
+
+  _onDown(e) {
+    if (!this._orbitActive()) return;
+    this.orbit.dragging = true;
+    this.orbit.moved = 0;
+    this.orbit.lastX = e.clientX;
+    this.orbit.lastY = e.clientY;
+    this.orbit.lastInteract = performance.now();
+    try {
+      this.canvas.setPointerCapture(e.pointerId);
+    } catch (err) {
+      /* ignore */
+    }
+  }
+
+  _onUp() {
+    if (!this.orbit.dragging) return;
+    this.orbit.dragging = false;
+    this.orbit.lastInteract = performance.now();
+    if (this.orbit.moved > 8) this._suppressClick = performance.now() + 80;
+  }
+
+  _onDblClick() {
+    if (!this._orbitActive()) return;
+    this.orbit.yaw = 0;
+    this.orbit.lastInteract = performance.now();
+  }
+
+  _onWheel(e) {
+    if (!this._orbitActive()) return;
+    this.orbit.yaw += e.deltaY * 0.0009;
+    this.orbit.lastInteract = performance.now();
+  }
+
   _onMove(e) {
+    if (this._orbitActive() && this.orbit.dragging) {
+      const dx = e.clientX - this.orbit.lastX;
+      this.orbit.yaw += dx * 0.006;
+      this.orbit.moved += Math.abs(dx) + Math.abs(e.clientY - this.orbit.lastY);
+      this.orbit.lastX = e.clientX;
+      this.orbit.lastY = e.clientY;
+      this.orbit.lastInteract = performance.now();
+      this.canvas.style.cursor = 'grabbing';
+      return;
+    }
     if (this.mode !== 'lit' || this.reveal) {
       this.canvas.style.cursor = '';
       return;
     }
     const hit = this._pick(e);
-    this.canvas.style.cursor = hit ? 'pointer' : '';
+    this.canvas.style.cursor = hit ? 'pointer' : this._orbitActive() ? 'grab' : '';
   }
 
   _onClick(e) {
     if (this.mode !== 'lit' || this.reveal) return;
+    if (this._suppressClick && performance.now() < this._suppressClick) return;
     const hit = this._pick(e);
     if (hit && this.onOrnamentClick) this.onOrnamentClick(hit.id);
   }
@@ -1111,18 +1508,41 @@ export class TreeScene {
 
     if (this.bg) ctx.drawImage(this.bg, 0, 0, W, H);
 
+    if (this.orbit.enabled && this.mode === 'lit' && !this.reveal) {
+      this._renderOrbit(now, time);
+      return;
+    }
+
     let revealP = 0;
     let frontLocal = null;
+    let ceremony = false;
+    let ascend = 0;
     if (this.reveal) {
       const raw = (now - this.reveal.start) / this.reveal.duration;
       revealP = clamp(raw);
-      const climb = sm(clamp((revealP - 0.1) / 0.62));
-      frontLocal = lerp(624, 36, climb);
+      ceremony = !this.reveal.short;
+      if (ceremony) {
+        // 一颗大五角星从树底螺旋上升到树顶，到达树顶的瞬间整棵树点亮
+        ascend = clamp((revealP - 0.08) / 0.56);
+        const lightP = clamp((revealP - 0.64) / 0.28);
+        if (lightP > 0) frontLocal = lerp(624, 36, sm(lightP));
+        if (revealP >= 0.66 && !this.reveal.arrived) {
+          this.reveal.arrived = true;
+          this.pulseAt = now;
+        }
+      } else {
+        const climb = sm(clamp((revealP - 0.1) / 0.6));
+        frontLocal = lerp(624, 36, climb);
+      }
       if (raw >= 1) this._finishReveal();
     }
 
     const litFull = this.mode === 'lit' && !this.reveal;
-    const litAmount = litFull ? 1 : revealP;
+    const litAmount = litFull
+      ? 1
+      : ceremony
+        ? sm(clamp((revealP - 0.64) / 0.22))
+        : revealP * 0.9;
 
     if (litFull) {
       this._drawPlate(this.plateLit);
@@ -1133,7 +1553,16 @@ export class TreeScene {
 
     if (litAmount > 0) this._drawAmbient(litAmount, time);
 
-    this._drawStar(litFull ? 1 : revealP > 0.62 ? sm((revealP - 0.62) / 0.2) : 0, time);
+    const starIntensity = litFull
+      ? 1
+      : ceremony
+        ? sm(clamp((revealP - 0.64) / 0.16))
+        : revealP > 0.55
+          ? sm((revealP - 0.55) / 0.2)
+          : 0;
+    this._drawStar(starIntensity, time);
+
+    if (this.reveal && ceremony) this._drawRevealStar(revealP, ascend, time);
 
     if (litAmount > 0.02) this._drawFairy(litAmount, frontLocal, time);
 
@@ -1150,14 +1579,293 @@ export class TreeScene {
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
         const g = ctx.createRadialGradient(X, Y0 + 320 * S, 0, X, Y0 + 320 * S, 300 * S);
-        g.addColorStop(0, `rgba(255,230,190,${a})`);
-        g.addColorStop(1, 'rgba(255,230,190,0)');
+        g.addColorStop(0, `rgba(${this.theme.starGlow[0]},${this.theme.starGlow[1]},${this.theme.starGlow[2]},${a})`);
+        g.addColorStop(1, `rgba(${this.theme.starGlow[0]},${this.theme.starGlow[1]},${this.theme.starGlow[2]},0)`);
         ctx.fillStyle = g;
         ctx.fillRect(X - 320 * S, Y0 - 20 * S, 640 * S, 660 * S);
         ctx.restore();
       } else {
         this.pulseAt = 0;
       }
+    }
+  }
+
+  /* ---------------- 内部：3D 环绕 ---------------- */
+
+  _buildOrbitModel() {
+    const geo = this.geo;
+    const theme = this.theme;
+    const needles = [];
+    let ni = 0;
+    for (const b of geo.branches) {
+      for (const n of b.needles) {
+        ni++;
+        if (ni % 2 !== 0) continue;
+        needles.push({
+          x: n.px,
+          y: n.py - b.z * n.f * 0.16,
+          z: b.z * n.f,
+          color: theme.needlesLit[Math.floor(n.h * theme.needlesLit.length) % theme.needlesLit.length],
+          w: n.w,
+          h: n.h,
+        });
+      }
+    }
+
+    const branches = [];
+    for (const b of geo.branches) {
+      const pts = [];
+      for (let i = 0; i <= 6; i++) {
+        const f = i / 6;
+        pts.push({
+          x: b.x * f,
+          y: b.y + b.drop * Math.pow(f, 0.83) - 11 * f * f * f,
+          z: b.z * f,
+        });
+      }
+      branches.push(pts);
+    }
+
+    const ribbons = [];
+    for (let s = 0; s < 2; s++) {
+      const pts = geo.wires[s];
+      const list = [];
+      for (let i = 0; i < pts.length; i += 4) {
+        const p = pts[i];
+        list.push({ x: p.x, y: p.y - p.z * 0.14, z: p.z });
+      }
+      ribbons.push(list);
+    }
+
+    const fairy = geo.fairy.map((p) => ({
+      x: p.x,
+      y: p.y - p.z * 0.14,
+      z: p.z,
+      phase: p.phase,
+      size: p.size,
+      warm: p.warm,
+      front: p.front,
+    }));
+
+    this.orbit.model = { needles, branches, ribbons, fairy, star: { x: 0, y: STAR_Y, z: 0 } };
+  }
+
+  _orbitPoint(x, y, z) {
+    const c = this._orbitCos || 1;
+    const s = this._orbitSin || 0;
+    const rx = x * c - z * s;
+    const rz = x * s + z * c;
+    const persp = 560 / (560 + rz * 0.9);
+    return {
+      sx: this.X + rx * this.S * persp,
+      sy: this.Y0 + (300 + (y - 300) * persp) * this.S,
+      persp,
+      rz,
+      depth: clamp((persp - 0.62) / 0.62, 0, 1),
+    };
+  }
+
+  _renderOrbit(now, time) {
+    const { ctx, X, Y0, S } = this;
+    const theme = this.theme;
+    const orbit = this.orbit;
+    const model = orbit.model;
+    if (!model) return;
+
+    const dt = Math.min(0.05, Math.max(0, (now - (orbit.lastNow || now)) / 1000));
+    orbit.lastNow = now;
+    if (!orbit.dragging && now - orbit.lastInteract > 1800) {
+      orbit.yaw += dt * 0.16;
+    }
+    this._orbitCos = Math.cos(orbit.yaw);
+    this._orbitSin = Math.sin(orbit.yaw);
+
+    const fresh = now - orbit.flash < 420;
+
+    // 地面暖光
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const glow = ctx.createRadialGradient(X, Y0 + 340 * S, 0, X, Y0 + 340 * S, 330 * S);
+    glow.addColorStop(0, `rgba(${theme.ambientWarm[0]},${theme.ambientWarm[1]},${theme.ambientWarm[2]},.10)`);
+    glow.addColorStop(0.5, `rgba(${theme.ambientCool[0]},${theme.ambientCool[1]},${theme.ambientCool[2]},.06)`);
+    glow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(X - 360 * S, Y0 - 40 * S, 720 * S, 680 * S);
+    ctx.restore();
+
+    // 树枝（远到近）
+    const branchDraw = model.branches.map((pts) => {
+      const proj = pts.map((p) => this._orbitPoint(p.x, p.y, p.z));
+      let rz = 0;
+      for (const p of proj) rz += p.rz;
+      return { proj, rz: rz / proj.length };
+    });
+    branchDraw.sort((a, b) => b.rz - a.rz);
+    ctx.lineWidth = Math.max(0.4, 0.65 * S);
+    const spineRgb = hexToRgb(theme.needlesLit[4] || '#cbd8e6');
+    for (const item of branchDraw) {
+      const p0 = item.proj[0];
+      const a = 0.05 + p0.depth * 0.2;
+      ctx.strokeStyle = `rgba(${spineRgb[0]},${spineRgb[1]},${spineRgb[2]},${a})`;
+      ctx.beginPath();
+      item.proj.forEach((p, i) => (i ? ctx.lineTo(p.sx, p.sy) : ctx.moveTo(p.sx, p.sy)));
+      ctx.stroke();
+    }
+
+    // 针叶：按深度分 10 层，从远到近画点
+    const BANDS = 10;
+    const buckets = Array.from({ length: BANDS }, () => []);
+    for (let i = 0; i < model.needles.length; i++) {
+      const p = model.needles[i];
+      const q = this._orbitPoint(p.x, p.y, p.z);
+      const bucket = Math.min(BANDS - 1, Math.max(0, Math.floor(q.depth * BANDS)));
+      buckets[bucket].push({ p, q });
+    }
+    for (let band = BANDS - 1; band >= 0; band--) {
+      for (const { p, q } of buckets[band]) {
+        ctx.globalAlpha = (0.2 + q.depth * 0.55) * (0.5 + 0.5 * p.h);
+        ctx.fillStyle = p.color;
+        const size = Math.max(0.65, p.w * 1.05 * S * q.persp);
+        ctx.fillRect(q.sx, q.sy, size, size);
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // 灯带
+    for (let s = 0; s < model.ribbons.length; s++) {
+      const list = model.ribbons[s];
+      const proj = list.map((p) => this._orbitPoint(p.x, p.y, p.z));
+      const layers =
+        s === 0
+          ? [[2.4, theme.ribbonA[2][1]], [0.9, theme.ribbonA[3][1]]]
+          : [[2, theme.ribbonB[1][1]], [0.7, theme.ribbonB[2][1]]];
+      for (let i = 1; i < proj.length; i++) {
+        const p = proj[i];
+        const alpha = (0.2 + p.depth * 0.7) * (0.6 + 0.4 * Math.sin(time * 1.6 + i * 0.2));
+        ctx.globalAlpha = Math.max(0, alpha);
+        for (const [w, col] of layers) {
+          ctx.strokeStyle = col;
+          ctx.lineWidth = w * S * p.persp;
+          ctx.beginPath();
+          ctx.moveTo(proj[i - 1].sx, proj[i - 1].sy);
+          ctx.lineTo(p.sx, p.sy);
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // 挂饰
+    const layout = [];
+    const orn = [];
+    for (const o of this.drawList) {
+      const q = this._orbitPoint(o.x, o.y - o.z * 0.16, o.z);
+      orn.push({ o, q });
+    }
+    orn.sort((a, b) => b.q.rz - a.q.rz);
+    for (const { o, q } of orn) {
+      const sprite = this.sprites.lit[`${o.color}:${o.shape}`];
+      const size = 128 * (o.r / 20) * S * q.persp;
+      const sway = this.reducedMotion ? 0 : Math.sin(time * 0.8 + o.phase) * 0.6;
+      const sx = q.sx + sway * S;
+      const sy = q.sy;
+      const fade = 0.55 + q.depth * 0.45;
+      ctx.globalAlpha = fade;
+      ctx.drawImage(sprite, sx - size / 2, sy - size / 2, size, size);
+      if (q.depth > 0.35) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = fade * 0.22;
+        ctx.drawImage(sprite, sx - size / 2, sy - size / 2, size, size);
+        ctx.restore();
+      }
+      const flashUntil = this.flashes.get(o.id);
+      if (flashUntil && flashUntil > now) {
+        const p = 1 - (flashUntil - now) / 1700;
+        ctx.strokeStyle = `rgba(255,242,206,${(1 - p) * 0.8})`;
+        ctx.lineWidth = Math.max(0.5, 1.2 * S);
+        ctx.beginPath();
+        ctx.arc(sx, sy, (o.r * S + 4) * (1 + p * 1.6), 0, TAU);
+        ctx.stroke();
+        layout.push({ id: o.id, sx, sy, rs: o.r * S * q.persp });
+      } else {
+        layout.push({ id: o.id, sx, sy, rs: o.r * S * q.persp });
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // 灯串
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const p of model.fairy) {
+      const q = this._orbitPoint(p.x, p.y, p.z);
+      const tw = 0.35 + 0.65 * Math.pow(Math.sin(time * 1.8 + p.phase), 2);
+      const a = tw * (0.3 + q.depth * 0.7);
+      ctx.globalAlpha = a;
+      ctx.fillStyle = p.warm ? theme.fairyWarm : theme.fairyCool;
+      const r = p.size * S * q.persp * 0.9;
+      ctx.beginPath();
+      ctx.arc(q.sx, q.sy, r, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+    ctx.globalAlpha = 1;
+
+    // 树顶星
+    const star = this._orbitPoint(model.star.x, model.star.y, model.star.z);
+    const starR = this.variant.shape.starSize * S * star.persp;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const sg = ctx.createRadialGradient(star.sx, star.sy, 0, star.sx, star.sy, starR * 7);
+    sg.addColorStop(0, `rgba(${theme.starGlow[0]},${theme.starGlow[1]},${theme.starGlow[2]},.85)`);
+    sg.addColorStop(0.3, `rgba(${theme.starGlow[0]},${theme.starGlow[1]},${theme.starGlow[2]},.22)`);
+    sg.addColorStop(1, `rgba(${theme.starGlow[0]},${theme.starGlow[1]},${theme.starGlow[2]},0)`);
+    ctx.fillStyle = sg;
+    ctx.beginPath();
+    ctx.arc(star.sx, star.sy, starR * 7, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+    ctx.save();
+    ctx.translate(star.sx, star.sy);
+    ctx.rotate(Math.sin(time * 0.4) * 0.02);
+    const verts = [];
+    for (let i = 0; i < 10; i++) {
+      const a = -Math.PI / 2 + (i * Math.PI) / 5;
+      const k = i % 2 ? 0.46 : 1;
+      verts.push([Math.cos(a) * starR * k, Math.sin(a) * starR * k]);
+    }
+    for (let i = 0; i < 10; i++) {
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(verts[i][0], verts[i][1]);
+      ctx.lineTo(verts[(i + 1) % 10][0], verts[(i + 1) % 10][1]);
+      ctx.closePath();
+      ctx.fillStyle = i % 2 ? theme.starCore[0] : theme.starCore[1];
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 树下礼物
+    ctx.save();
+    ctx.translate(X, Y0);
+    ctx.scale(S, S);
+    for (const gift of GIFTS) drawGift(ctx, gift, 0.85);
+    ctx.restore();
+
+    this._drawSnow(time, 1);
+    this._layout = layout;
+
+    // 刚切到 3D 时的一下闪光
+    if (fresh) {
+      const p = (now - orbit.flash) / 420;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const f = ctx.createRadialGradient(X, Y0 + 300 * S, 0, X, Y0 + 300 * S, 320 * S);
+      f.addColorStop(0, `rgba(${theme.starGlow[0]},${theme.starGlow[1]},${theme.starGlow[2]},${(1 - p) * 0.35})`);
+      f.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = f;
+      ctx.fillRect(X - 360 * S, Y0 - 40 * S, 720 * S, 700 * S);
+      ctx.restore();
     }
   }
 
@@ -1222,41 +1930,130 @@ export class TreeScene {
 
   _drawAmbient(lit, time) {
     const { ctx, X, Y0, S } = this;
+    const theme = this.theme;
     const pulse = this.reveal ? 0.85 + Math.sin(time * 3) * 0.15 : 1;
+    const warm = theme.ambientWarm;
+    const cool = theme.ambientCool;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
 
     const g = ctx.createRadialGradient(X, Y0 + 320 * S, 0, X, Y0 + 320 * S, 380 * S);
-    g.addColorStop(0, `rgba(255,222,168,${0.09 * lit * pulse})`);
-    g.addColorStop(0.45, `rgba(150,195,255,${0.05 * lit})`);
-    g.addColorStop(1, 'rgba(90,140,220,0)');
+    g.addColorStop(0, `rgba(${warm[0]},${warm[1]},${warm[2]},${0.09 * lit * pulse})`);
+    g.addColorStop(0.45, `rgba(${cool[0]},${cool[1]},${cool[2]},${0.05 * lit})`);
+    g.addColorStop(1, `rgba(${cool[0]},${cool[1]},${cool[2]},0)`);
     ctx.fillStyle = g;
     ctx.fillRect(X - 400 * S, Y0 - 60 * S, 800 * S, 760 * S);
 
     const ground = ctx.createRadialGradient(X, Y0 + 552 * S, 0, X, Y0 + 552 * S, 300 * S);
-    ground.addColorStop(0, `rgba(255,235,198,${0.26 * lit})`);
-    ground.addColorStop(0.5, `rgba(190,215,250,${0.09 * lit})`);
-    ground.addColorStop(1, 'rgba(150,190,240,0)');
+    ground.addColorStop(0, `rgba(${warm[0]},${warm[1]},${warm[2]},${0.26 * lit})`);
+    ground.addColorStop(0.5, `rgba(${cool[0]},${cool[1]},${cool[2]},${0.09 * lit})`);
+    ground.addColorStop(1, `rgba(${cool[0]},${cool[1]},${cool[2]},0)`);
     ctx.fillStyle = ground;
     ctx.fillRect(X - 360 * S, Y0 + 552 * S - 300 * S, 720 * S, 600 * S);
 
     ctx.restore();
   }
 
+  /** 点亮揭幕时沿着树螺旋上升的大五角星 */
+  _revealStarPoint(t) {
+    const e = sm(t);
+    const angle = 0.5 + t * TAU * 2.05;
+    const radius = lerp(176, 3, Math.pow(t, 1.35));
+    return {
+      x: Math.cos(angle) * radius,
+      y: lerp(568, STAR_Y, e),
+      z: Math.sin(angle) * radius,
+    };
+  }
+
+  _drawRevealStar(revealP, ascend, time) {
+    if (!this.reveal) return;
+    const t = clamp(ascend, 0, 1);
+    if (t <= 0) return;
+    const { ctx, X, Y0, S } = this;
+    const theme = this.theme;
+    const p = this._revealStarPoint(t);
+    const scale = 1 + p.z / 800;
+    const sx = X + p.x * S * scale;
+    const sy = Y0 + p.y * S;
+    const base = (21 + 7 * Math.sin(t * Math.PI)) * S * scale;
+    const fade = t >= 1 ? clamp(1 - (revealP - 0.64) / 0.14) : 1;
+    if (fade <= 0.01) return;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    // 星轨：顺着螺旋留下渐隐的小星星
+    for (let k = 13; k >= 1; k--) {
+      const tt = t - k * 0.017;
+      if (tt <= 0) continue;
+      const q = this._revealStarPoint(tt);
+      const qs = 1 + q.z / 800;
+      const qx = X + q.x * S * qs;
+      const qy = Y0 + q.y * S;
+      const a = (1 - k / 14) * 0.34 * fade;
+      const r = base * (0.16 + 0.12 * (1 - k / 14));
+      ctx.globalAlpha = a;
+      ctx.translate(qx, qy);
+      starPath(ctx, r);
+      ctx.fillStyle = theme.starCore[0];
+      ctx.fill();
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    }
+
+    // 光晕
+    ctx.globalAlpha = 1;
+    const glow = ctx.createRadialGradient(sx, sy, 0, sx, sy, base * 6);
+    glow.addColorStop(0, `rgba(${theme.starGlow[0]},${theme.starGlow[1]},${theme.starGlow[2]},${0.75 * fade})`);
+    glow.addColorStop(0.25, `rgba(${theme.starGlow[0]},${theme.starGlow[1]},${theme.starGlow[2]},${0.28 * fade})`);
+    glow.addColorStop(1, `rgba(${theme.starGlow[0]},${theme.starGlow[1]},${theme.starGlow[2]},0)`);
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(sx, sy, base * 6, 0, TAU);
+    ctx.fill();
+
+    // 五角星本体
+    ctx.translate(sx, sy);
+    ctx.rotate(Math.sin(time * 1.2) * 0.12);
+    const verts = [];
+    for (let i = 0; i < 10; i++) {
+      const a = -Math.PI / 2 + (i * Math.PI) / 5;
+      const k = i % 2 ? 0.46 : 1;
+      verts.push([Math.cos(a) * base * k, Math.sin(a) * base * k]);
+    }
+    ctx.globalAlpha = fade;
+    for (let i = 0; i < 10; i++) {
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(verts[i][0], verts[i][1]);
+      ctx.lineTo(verts[(i + 1) % 10][0], verts[(i + 1) % 10][1]);
+      ctx.closePath();
+      ctx.fillStyle = i % 2 ? theme.starCore[0] : theme.starCore[1];
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   _drawStar(intensity, time) {
     const { ctx, X, Y0, S } = this;
+    const theme = this.theme;
     const x = X;
     const y = Y0 + STAR_Y * S;
-    const r = 13 * S;
+    const r = this.variant.shape.starSize * S;
+    const core = hexToRgb(theme.starCore[0]);
+    const coreHi = hexToRgb(theme.starCore[1]);
+    const glow = theme.starGlow;
+    const ray = theme.ray;
+    const beam = theme.beam;
 
     if (intensity <= 0.02) {
       ctx.save();
       ctx.globalAlpha = 0.42;
-      starPath(ctx, r * 0.86);
       ctx.translate(x, y);
-      ctx.fillStyle = 'rgba(160,142,102,.42)';
+      starPath(ctx, r * 0.86);
+      ctx.fillStyle = `rgba(${core[0]},${core[1]},${core[2]},.42)`;
       ctx.fill();
-      ctx.strokeStyle = 'rgba(208,188,144,.34)';
+      ctx.strokeStyle = `rgba(${glow[0]},${glow[1]},${glow[2]},.34)`;
       ctx.lineWidth = Math.max(0.5, 0.7 * S);
       ctx.stroke();
       ctx.restore();
@@ -1266,10 +2063,10 @@ export class TreeScene {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const g = ctx.createRadialGradient(x, y, 0, x, y, 90 * S);
-    g.addColorStop(0, `rgba(255,247,218,${0.92 * intensity})`);
-    g.addColorStop(0.16, `rgba(255,228,166,${0.4 * intensity})`);
-    g.addColorStop(0.52, `rgba(228,186,112,${0.11 * intensity})`);
-    g.addColorStop(1, 'rgba(210,170,100,0)');
+    g.addColorStop(0, `rgba(${glow[0]},${glow[1]},${glow[2]},${0.92 * intensity})`);
+    g.addColorStop(0.16, `rgba(${glow[0]},${glow[1]},${glow[2]},${0.4 * intensity})`);
+    g.addColorStop(0.52, `rgba(${glow[0]},${glow[1]},${glow[2]},${0.11 * intensity})`);
+    g.addColorStop(1, `rgba(${glow[0]},${glow[1]},${glow[2]},0)`);
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(x, y, 90 * S, 0, TAU);
@@ -1279,7 +2076,7 @@ export class TreeScene {
     for (let i = 0; i < 9; i++) {
       const a = i * 0.72 + 0.13 + Math.sin(time * 0.6 + i) * 0.01;
       const len = (26 + (i % 3) * 15 + Math.sin(time * 1.4 + i * 2) * 5) * S;
-      ctx.strokeStyle = `rgba(255,240,190,${0.34 * intensity})`;
+      ctx.strokeStyle = `rgba(${ray[0]},${ray[1]},${ray[2]},${0.34 * intensity})`;
       ctx.lineWidth = Math.max(0.4, 0.6 * S);
       ctx.beginPath();
       ctx.moveTo(x + Math.cos(a) * r * 1.1, y + Math.sin(a) * r * 1.1);
@@ -1288,12 +2085,12 @@ export class TreeScene {
     }
 
     // 横向光束
-    const beam = ctx.createLinearGradient(x - 220 * S, 0, x + 220 * S, 0);
-    beam.addColorStop(0, 'rgba(215,237,255,0)');
-    beam.addColorStop(0.47, `rgba(221,239,255,${0.12 * intensity})`);
-    beam.addColorStop(0.5, `rgba(255,248,215,${0.55 * intensity})`);
-    beam.addColorStop(1, 'rgba(215,237,255,0)');
-    ctx.fillStyle = beam;
+    const beamGrad = ctx.createLinearGradient(x - 220 * S, 0, x + 220 * S, 0);
+    beamGrad.addColorStop(0, `rgba(${beam[0]},${beam[1]},${beam[2]},0)`);
+    beamGrad.addColorStop(0.47, `rgba(${beam[0]},${beam[1]},${beam[2]},${0.12 * intensity})`);
+    beamGrad.addColorStop(0.5, `rgba(${glow[0]},${glow[1]},${glow[2]},${0.55 * intensity})`);
+    beamGrad.addColorStop(1, `rgba(${beam[0]},${beam[1]},${beam[2]},0)`);
+    ctx.fillStyle = beamGrad;
     ctx.fillRect(x - 220 * S, y - 0.5 * S, 440 * S, 1 * S);
     ctx.restore();
 
@@ -1313,7 +2110,7 @@ export class TreeScene {
       ctx.lineTo(verts[i][0], verts[i][1]);
       ctx.lineTo(verts[(i + 1) % 10][0], verts[(i + 1) % 10][1]);
       ctx.closePath();
-      ctx.fillStyle = i % 2 ? '#ffe8a8' : '#fff8da';
+      ctx.fillStyle = i % 2 ? theme.starCore[0] : theme.starCore[1];
       ctx.globalAlpha = 0.35 + 0.65 * intensity;
       ctx.fill();
     }
@@ -1323,6 +2120,9 @@ export class TreeScene {
 
   _drawFairy(lit, frontLocal, time) {
     const { ctx, X, Y0, S } = this;
+    const theme = this.theme;
+    const warm = hexToRgb(theme.fairyWarm);
+    const cool = hexToRgb(theme.fairyCool);
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (const p of this.geo.fairy) {
@@ -1335,14 +2135,14 @@ export class TreeScene {
       const y = Y0 + p.y * S;
       const r = p.size * S * (0.85 + 0.45 * Math.sin(time * 2.3 + p.phase));
       ctx.globalAlpha = Math.min(1, a * 1.2);
-      ctx.fillStyle = p.warm ? '#ffe6ae' : '#e2f4ff';
+      ctx.fillStyle = p.warm ? theme.fairyWarm : theme.fairyCool;
       ctx.beginPath();
       ctx.arc(x, y, r, 0, TAU);
       ctx.fill();
       if (p.front && a > 0.35) {
         const g = ctx.createRadialGradient(x, y, 0, x, y, r * 5.5);
-        g.addColorStop(0, `rgba(255,236,190,${0.3 * a})`);
-        g.addColorStop(1, 'rgba(255,236,190,0)');
+        g.addColorStop(0, `rgba(${theme.starGlow[0]},${theme.starGlow[1]},${theme.starGlow[2]},${0.3 * a})`);
+        g.addColorStop(1, `rgba(${theme.starGlow[0]},${theme.starGlow[1]},${theme.starGlow[2]},0)`);
         ctx.fillStyle = g;
         ctx.beginPath();
         ctx.arc(x, y, r * 5.5, 0, TAU);
@@ -1520,6 +2320,7 @@ export class TreeScene {
 
   _drawSnow(time, lit) {
     const { ctx, W, H } = this;
+    const theme = this.theme;
     for (const s of this.snow) {
       const y = ((s.y + time * (10 + s.d * 26) * s.v) % (H + 60)) - 30;
       const x = s.x + Math.sin(time * 0.32 + s.p) * (7 + s.d * 16);
@@ -1528,7 +2329,7 @@ export class TreeScene {
       if (alpha <= 0.01) continue;
       const r = 0.45 + s.d * 1.7;
       ctx.globalAlpha = alpha;
-      ctx.fillStyle = lit > 0.5 && s.d > 0.62 ? '#ffe9c6' : '#dcebff';
+      ctx.fillStyle = lit > 0.5 && s.d > 0.62 ? theme.snowWarm : theme.snowCool;
       ctx.beginPath();
       ctx.arc(x, y, r, 0, TAU);
       ctx.fill();
