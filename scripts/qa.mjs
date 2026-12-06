@@ -418,15 +418,30 @@ async function navigate(url) {
 
 async function shot(name) {
   const file = join(OUT_DIR, name);
-  const response = await Promise.race([
-    cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: false }, sessionId),
-    sleep(45000).then(() => {
-      throw new Error('页面截图超时（45s）');
-    }),
-  ]);
-  writeFileSync(file, Buffer.from(response.data, 'base64'));
-  screenshots.push(name);
-  console.log(`[qa] 截图 → .qa/${name}`);
+  let lastError = null;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      // WebGL（SwiftShader/WARP）下等合成帧稳定再截，避免抓到空白/半帧
+      await sleep(150);
+      const response = await Promise.race([
+        cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: false }, sessionId),
+        sleep(30000).then(() => {
+          throw new Error('页面截图超时（30s）');
+        }),
+      ]);
+      const buffer = Buffer.from(response.data, 'base64');
+      if (buffer.length < 3000) throw new Error(`截图疑似空白（${buffer.length} 字节）`);
+      writeFileSync(file, buffer);
+      screenshots.push(name);
+      if (attempt > 1) console.log(`[qa] 截图重试成功（第 ${attempt} 次）→ .qa/${name}`);
+      else console.log(`[qa] 截图 → .qa/${name}`);
+      return;
+    } catch (error) {
+      lastError = error;
+      await sleep(900);
+    }
+  }
+  throw new Error(`截图失败：${name}（${lastError ? lastError.message : 'unknown'}）`);
 }
 
 async function expectNoHorizontalScroll(label) {
@@ -1094,8 +1109,9 @@ async function phaseFullRevealScreenshot(treeAId) {
   const startInfo = await readSceneInfo();
   expect('完整版揭幕 reveal.short === false', startInfo.revealShort === false, startInfo);
   expect('完整版揭幕进行中（mode 仍为 dark）', startInfo.mode === 'dark', startInfo.mode);
-  // revealP≈0.36（约 3.2s）时大星升到树腰
-  await sleep(3200);
+  // 9s 时间线：~1.4s 入场 → ~2.35s 飞到树脚 → 2.35~6.6s 螺旋上升 → ~7.4s 爆闪
+  // 约 5.2s 时大星在树腰偏上，适合截「大星飞向树顶」
+  await sleep(5200);
   const midInfo = await readSceneInfo();
   expect('大星上升阶段仍在播放（未结束）', midInfo.hasReveal === true, midInfo);
   await shot('qa-18-full-reveal-mobile.png');
