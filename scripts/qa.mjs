@@ -58,6 +58,9 @@ const CROWD_NAMES = ['豆豆', '小满', '远山', '冬冬', '阿糖', '木木']
 const CROWD_CIDS = CROWD_WISHES.map((_, i) => `qacrowd${String(i).padStart(2, '0')}${'0'.repeat(22)}`);
 const TREE_B_WISHES = ['愿我们都在各自的路上，越走越亮。', '愿所有的等待，都有回音。'];
 const TREE_B_NAMES = ['小鹿', '星河'];
+/* 主题对照树（用于两套主题截图）上的祝福 */
+const EXTRA_WISHES = ['愿这棵树上的光，也照到你。', '平安夜记得抬头看星星。'];
+const EXTRA_NAMES = ['小满', '远山'];
 
 /* 挂位分布截图：80 条祝福的树（应均匀散布全树） */
 const SLOT_TEST_COUNT = 80;
@@ -1168,6 +1171,18 @@ async function phaseRenameAndAdmin(treeAId, treeBId, owner, friend, crowd) {
           treeA: sceneA1.themeId,
           extra: extraScene.themeId,
         });
+        // 给对照树写 2 条祝福，让它点亮后的 3D 截图有内容
+        for (let i = 0; i < EXTRA_WISHES.length; i += 1) {
+          const session = await apiSessionQuiet(CROWD_CIDS[i]);
+          await apiWish(extraId, session.token, {
+            wish: EXTRA_WISHES[i],
+            name: EXTRA_NAMES[i],
+            shape: ['star', 'bell'][i],
+            color: ['ice', 'gold'][i],
+          });
+        }
+        const seededExtra = await apiTree(extraId);
+        expect('主题对照树写入 2 条祝福（用于截图）', seededExtra.json?.tree?.total === EXTRA_WISHES.length, seededExtra.json?.tree?.total);
       } else {
         // 对照树也撞同一主题（概率极低）：删掉它，回退用树 B（树形不同）
         await http(`/api/admin/tree/${extraId}?key=${encodeURIComponent(ADMIN_KEY)}`, { method: 'DELETE' });
@@ -1299,7 +1314,12 @@ async function phaseLit(treeAId, treeBId, extraTreeId, treeAVisual) {
   must(health.phase === 'lit', '重启后 phase = lit', health.phase);
   const expectedTrees = extraTreeId ? 3 : 2;
   expect(`点亮后 trees = ${expectedTrees}`, health.trees === expectedTrees, health.trees);
-  expect('点亮后 wishes = 8（树 A 6 + 树 B 2）', health.wishes === 8, health.wishes);
+  const expectedWishes = extraTreeId ? 10 : 8;
+  expect(
+    `点亮后 wishes = ${expectedWishes}（树 A 6 + 树 B 2${extraTreeId ? ' + 主题对照树 2' : ''}）`,
+    health.wishes === expectedWishes,
+    health.wishes
+  );
 
   phase('B1 · 点亮后 API：各树全量、写/种树/改名锁定、witness 去重');
   const anonA = await http(`/api/tree/${treeAId}`);
