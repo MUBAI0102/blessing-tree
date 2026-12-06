@@ -59,6 +59,11 @@ const CROWD_CIDS = CROWD_WISHES.map((_, i) => `qacrowd${String(i).padStart(2, '0
 const TREE_B_WISHES = ['愿我们都在各自的路上，越走越亮。', '愿所有的等待，都有回音。'];
 const TREE_B_NAMES = ['小鹿', '星河'];
 
+/* 挂位顺序截图：80 条祝福的树 */
+const SLOT_TEST_COUNT = 80;
+const SHAPES = ['ball', 'star', 'bell', 'candy', 'snowflake'];
+const COLORS = ['gold', 'ice', 'pearl', 'rose', 'pine', 'crimson'];
+
 /* 旧版 v1 快照（迁移测试） */
 const LEGACY_OLD_WISHES = ['旧版本的第一个祝福，迁移后不能丢。', '旧版本的第二个祝福，也要在 legacy 树上。'];
 const LEGACY_HOST = '老张';
@@ -80,7 +85,7 @@ const SHOT_DESCRIPTIONS = {
   'qa-14-treeB-lit-mobile.png': '第二棵树点亮后（数据隔离 + 各自全量）',
   'qa-15-lit-desktop.png': '点亮后桌面 1280×800',
   'qa-16-share-card-mobile.png': '朋友挂完祝福后的「保存我的祝福卡」（1080×1440）',
-  'qa-17-hang-animation-mobile.png': '挂祝福进行中：挂饰从树顶垂下（提交后约 400ms）',
+  'qa-17-slot-order-mobile.png': '80 条祝福的树：挂位从树顶往下分层（顶部先满、越往下越稀疏）',
 };
 
 /* ------------------------------------------------------------------ *
@@ -204,6 +209,13 @@ function cleanQaData() {
 async function apiSession(cid) {
   const res = await http('/api/session', { method: 'POST', body: cid ? { cid } : {} });
   must(res.status === 200 && res.json?.token, `POST /api/session（${cid || '随机 cid'}）`, res);
+  return res.json;
+}
+
+/** 静默版 session（不产生断言记录；用于大批量造数据） */
+async function apiSessionQuiet(cid) {
+  const res = await http('/api/session', { method: 'POST', body: cid ? { cid } : {} });
+  if (res.status !== 200 || !res.json?.token) throw new Error(`/api/session 失败：${res.status} ${res.text.slice(0, 200)}`);
   return res.json;
 }
 
@@ -744,9 +756,6 @@ async function phaseFriendFlow(treeAId) {
   await shot('qa-06-composer-mobile.png');
 
   await evaluate(String.raw`document.getElementById('btn-submit').click(), true`);
-  // 挂祝福动画改为「从树顶垂下」：提交后约 400ms 截一张「挂祝福进行中」
-  await sleep(400);
-  await shot('qa-17-hang-animation-mobile.png');
   await waitForExpr(String.raw`!document.getElementById('result').hidden`, { timeout: 20000, label: '朋友挂上祝福后 result 页出现' });
   await sleep(1200);
   const result = await pageSnapshot();
@@ -963,6 +972,51 @@ async function phaseIsolation(treeAId, treeBId, owner, friend) {
   await waitForExpr(String.raw`document.getElementById('wall').hidden`, { timeout: 8000, label: '关闭树主祝福墙' });
 
   return { crowd };
+}
+
+/* ------------------------------------------------------------------ *
+ * A3b：挂位顺序截图（80 条祝福的树：树顶先满、越往下越稀疏）
+ * ------------------------------------------------------------------ */
+
+async function phaseSlotOrderScreenshot() {
+  phase('A3b · 80 条祝福的挂位顺序：树顶往下分层');
+  const fatSession = await apiSessionQuiet(undefined);
+  const fat = await apiCreateTree(fatSession.token, '挂位测试树');
+  must(fat.status === 201 && fat.json?.tree?.id, '创建 80 条祝福的测试树', fat.status);
+  const fatId = fat.json.tree.id;
+
+  for (let i = 0; i < SLOT_TEST_COUNT; i += 1) {
+    const cid = `qaslot${String(i).padStart(2, '0')}${'0'.repeat(23)}`;
+    const session = await apiSessionQuiet(cid);
+    const created = await apiWish(fatId, session.token, {
+      wish: `第 ${i + 1} 个测试祝福`,
+      name: `路人${i + 1}`,
+      shape: SHAPES[i % SHAPES.length],
+      color: COLORS[i % COLORS.length],
+    });
+    if (created.status !== 201) {
+      expect(`80 条测试祝福第 ${i + 1} 条写入成功`, false, `${created.status} ${created.text.slice(0, 200)}`);
+      break;
+    }
+  }
+  const fatTree = await apiTree(fatId);
+  must(fatTree.json?.tree?.total === SLOT_TEST_COUNT, `测试树共 ${SLOT_TEST_COUNT} 条祝福`, fatTree.json?.tree?.total);
+
+  await setViewport(390, 844, 2, true);
+  await clearIdentity();
+  await gotoTree(fatId);
+  await expectNoHorizontalScroll('80 条祝福的树（390×844）');
+  // 等所有挂饰（分批 stagger 入场）都画出来
+  await sleep(2200);
+  const slotView = await pageSnapshot();
+  expect(`80 条祝福的树页总数 = ${SLOT_TEST_COUNT}`, slotView.total === String(SLOT_TEST_COUNT), slotView.total);
+  await shot('qa-17-slot-order-mobile.png');
+
+  // 清理测试树，保持后续 health.trees 断言仍是 2
+  const removed = await http(`/api/admin/tree/${fatId}?key=${encodeURIComponent(ADMIN_KEY)}`, { method: 'DELETE' });
+  expect('清理 80 条测试树 → 200', removed.status === 200, removed.status);
+  const health = await http('/api/health');
+  expect('清理后 trees 回到 2', health.json?.trees === 2, health.json?.trees);
 }
 
 /* ------------------------------------------------------------------ *
@@ -1320,12 +1374,13 @@ async function main() {
 
   await connectBrowser();
   try {
-    await startServer({}, 'growing');
+    await startServer({ RATE_LIMIT_PER_HOUR: '500' }, 'growing');
     await phaseApiBasics();
 
     const planted = await phasePlantTree();
     const friend = await phaseFriendFlow(planted.treeAId);
     const seeded = await phaseIsolation(planted.treeAId, friend.treeBId, planted, friend);
+    await phaseSlotOrderScreenshot();
     await phaseRenameAndAdmin(planted.treeAId, friend.treeBId, planted, friend, seeded.crowd);
     await phaseLegacyMigration();
     await phaseLit(planted.treeAId, friend.treeBId);
