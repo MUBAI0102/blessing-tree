@@ -147,6 +147,14 @@ async function main() {
 
   await cdp.send('Page.enable', {}, sessionId);
   await cdp.send('Runtime.enable', {}, sessionId);
+
+  if (process.env.SHOT_INIT) {
+    await cdp.send(
+      'Page.addScriptToEvaluateOnNewDocument',
+      { source: process.env.SHOT_INIT },
+      sessionId
+    );
+  }
   await cdp.send(
     'Emulation.setDeviceMetricsOverride',
     {

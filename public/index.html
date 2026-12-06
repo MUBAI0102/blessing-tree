@@ -4,12 +4,12 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#040a16" />
-<meta name="description" content="一棵从今天开始长的圣诞树。挂一个祝福，12 月 24 日 20:00 统一点亮。点亮之前，谁也看不到别人的祝福。" />
-<meta property="og:title" content="把祝福挂上树 · 2026 平安夜" />
-<meta property="og:description" content="挂一个祝福，12 月 24 日 20:00，整棵树一起亮。" />
+<meta name="description" content="种一棵自己的圣诞树，写下祝福分享给朋友。12 月 24 日 20:00 统一点亮，点亮之前谁也看不到别人写的内容。" />
+<meta property="og:title" content="种一棵我的圣诞树 · 2026 平安夜" />
+<meta property="og:description" content="种一棵树，写一句祝福，分享给朋友。12 月 24 日 20:00，一起点亮。" />
 <meta property="og:type" content="website" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23050b16'/%3E%3Cpath d='M32 10l5.6 14.4L52 30l-14.4 5.6L32 50l-5.6-14.4L12 30l14.4-5.6z' fill='%23f0d39a'/%3E%3C/svg%3E" />
-<title>把祝福挂上树 · 2026 平安夜</title>
+<title>种一棵我的圣诞树 · 2026 平安夜</title>
 <link rel="stylesheet" href="/style.css" />
 <link rel="stylesheet" href="/app.css" />
 </head>
@@ -25,21 +25,57 @@
 <div class="app" id="app">
 
   <header class="topbar">
-    <div class="brand">
+    <a class="brand" id="brand-home" href="/" aria-label="回到入口">
       <span class="brand-mark" aria-hidden="true">✦</span>
       <span class="brand-title" id="brand-title">平安夜 · 祝福树</span>
-    </div>
+    </a>
     <div class="topbar-right">
       <span class="topbar-phase" id="topbar-phase">2026 · 平安夜</span>
-      <button class="icon-btn" id="btn-info" type="button" aria-label="关于这棵树">?</button>
+      <button class="icon-btn" id="btn-info" type="button" aria-label="这是怎么玩的">?</button>
     </div>
   </header>
 
-  <main class="main">
+  <!-- 入口：种一棵自己的树 -->
+  <main class="page page--landing" id="landing" hidden>
+    <section class="landing-inner">
+      <p class="hero-eyebrow" id="landing-eyebrow">2026 · 平安夜</p>
+      <h1 class="hero-title" id="landing-title"><span>种一棵</span><span>我的圣诞树</span></h1>
+      <p class="hero-sub" id="landing-sub">写下你的祝福，分享给朋友。<br />他们也能种一棵自己的。</p>
+
+      <form class="landing-form" id="landing-form" autocomplete="off">
+        <label class="field-label" for="landing-name">你的名字 <span class="field-optional">会出现在标题里</span></label>
+        <input class="field-input" id="landing-name" maxlength="12" placeholder="例如：小粉" autocomplete="off" />
+        <button class="btn btn-primary btn-block" id="btn-create-tree" type="submit">种一棵我的树</button>
+        <p class="landing-hint" id="landing-hint">每人只能种一棵 · 树会一直长到 12 月 24 日 20:00</p>
+        <p class="landing-error" id="landing-error" hidden></p>
+      </form>
+
+      <div class="my-tree-card" id="my-tree-card" hidden>
+        <p class="my-tree-kicker">我的树</p>
+        <h2 class="my-tree-title" id="my-tree-title"></h2>
+        <p class="my-tree-count" id="my-tree-count"></p>
+        <div class="my-tree-actions">
+          <button class="btn btn-primary" id="btn-copy-my-link" type="button">复制分享链接</button>
+          <button class="btn btn-ghost" id="btn-open-my-tree" type="button">打开我的树</button>
+        </div>
+        <p class="fineprint">把链接发到朋友圈，朋友点开就能在树上写祝福。</p>
+      </div>
+
+      <p class="landing-foot">点亮之前，只有你自己看得到你的祝福。<br />12 月 24 日 20:00，整棵树会亮。</p>
+    </section>
+  </main>
+
+  <!-- 某棵树 -->
+  <main class="main page page--tree" id="tree-page" hidden>
+    <div class="host-bar" id="host-bar" hidden>
+      <span class="host-bar-title" id="host-bar-title">这是你的树</span>
+      <button class="btn btn-ghost btn-sm" id="btn-host-copy" type="button">复制分享链接</button>
+    </div>
+
     <section class="hero" id="hero" aria-labelledby="hero-title">
       <p class="hero-eyebrow" id="hero-eyebrow">2026 · 平安夜</p>
       <h1 class="hero-title" id="hero-title"><span>把祝福</span><span>挂上树</span></h1>
-      <p class="hero-sub" id="hero-sub">这棵树从今天开始长。<br />挂上你的祝福，12 月 24 日 20:00，一起点亮。</p>
+      <p class="hero-sub" id="hero-sub">写下你的祝福，12 月 24 日 20:00 一起点亮。</p>
       <p class="hero-countdown" id="hero-countdown" hidden></p>
       <div class="hero-stats" id="hero-stats">
         <div class="stat">
@@ -116,9 +152,27 @@
     <h2 class="result-title" id="result-title">第 <b id="result-no">1</b> 个祝福<br />挂上树了</h2>
     <p class="result-wish" id="result-wish"></p>
     <p class="result-meta" id="result-meta">12 月 24 日 20:00 · 一起点亮</p>
-    <button class="btn btn-primary btn-block" id="btn-share-card" type="button">生成我的封存卡</button>
+    <button class="btn btn-primary btn-block" id="btn-plant" type="button">我也种一棵树</button>
+    <button class="btn btn-ghost btn-block" id="btn-share-card" type="button">保存我的祝福卡</button>
     <button class="btn btn-ghost btn-block" id="btn-result-wall" type="button">看看这棵树</button>
-    <p class="fineprint">收藏这条链接，平安夜回来看看它亮起来。</p>
+    <p class="fineprint">点亮之前，只有你自己看得到这句话。</p>
+  </div>
+</div>
+
+<div class="sheet" id="share-done" hidden>
+  <div class="sheet-backdrop" data-close="share-done"></div>
+  <div class="sheet-panel sheet-panel--center" role="dialog" aria-modal="true" aria-labelledby="share-done-heading">
+    <button class="sheet-close" data-close="share-done" type="button" aria-label="关闭">×</button>
+    <p class="sheet-kicker">树已经种好了</p>
+    <h2 class="sheet-title" id="share-done-heading">你的圣诞树</h2>
+    <p class="result-wish" id="share-done-title"></p>
+    <div class="share-link-row">
+      <input class="field-input" id="share-link" readonly aria-label="树的链接" />
+      <button class="btn btn-primary" id="btn-copy-share" type="button">复制</button>
+    </div>
+    <p class="fineprint" id="share-done-hint">复制这条链接，发到朋友圈，朋友点开就能在树上写祝福。</p>
+    <button class="btn btn-primary btn-block" id="btn-share-open-tree" type="button">打开我的树</button>
+    <button class="btn btn-ghost btn-block" id="btn-share-close" type="button">先不分享</button>
   </div>
 </div>
 
@@ -137,14 +191,15 @@
   <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="info-title">
     <button class="modal-close" data-close="info" type="button" aria-label="关闭">×</button>
     <p class="modal-kicker">这棵树怎么玩</p>
-    <h2 class="modal-title" id="info-title">把祝福挂上树</h2>
+    <h2 class="modal-title" id="info-title">种一棵自己的树</h2>
     <ol class="info-list">
-      <li><b>挂一个挂饰。</b>挑一个形状和颜色，写一句祝福——给自己，或给某个人。</li>
-      <li><b>封存到平安夜。</b>点亮之前树是暗的；除了你自己，谁也看不到你写了什么。</li>
-      <li><b>12 月 24 日 20:00 统一点亮。</b>整棵树亮起来，所有人的祝福同时打开。</li>
-      <li><b>记得回来。</b>收藏这条链接，平安夜回来看它亮。</li>
+      <li><b>种一棵。</b>输入你的名字，得到一棵属于你的圣诞树和一条分享链接。</li>
+      <li><b>挂一句祝福。</b>挑一个挂饰，写一句话，送给自己或送给一个人。</li>
+      <li><b>分享给朋友。</b>朋友点开链接，就能在你的树上挂一句祝福。</li>
+      <li><b>12 月 24 日 20:00 统一点亮。</b>点亮之前谁也看不到别人的内容；点亮后所有祝福同时打开。</li>
+      <li><b>朋友也能种一棵。</b>他们写完之后，可以种一棵自己的树，把祝福继续传下去。</li>
     </ol>
-    <p class="modal-foot">一棵树，一群人，一句没来得及说的话。</p>
+    <p class="modal-foot">一棵树，一群人，一句祝福。</p>
   </div>
 </div>
 

@@ -1,28 +1,23 @@
 #!/usr/bin/env node
 /**
- * 「把祝福挂上树」端到端 QA（零依赖，Node ≥ 20）
+ * 「种一棵我的圣诞树」多树版端到端 QA（零依赖，Node ≥ 20）
  *
  *   CDP_PORT=9223 node scripts/qa.mjs
  *
- * 做的事：
- *   1. 在 8791 端口起一个独立的 server.mjs（DATA_FILE=.qa/qa-data.json），通过公开 API 预热 15 条祝福；
- *   2. 用常驻无头 Edge（CDP）在 390×844 / 1280×800 两种视口打开真实页面，走完整流程：
- *      首屏（倒计时/总数/growth/CTA）→ composer（挂饰/颜色/祝福/字数/署名）→ 挂上动画 →
- *      result 页 → 分享卡（1080×1440，内容含祝福与「第 N 个祝福」）→ 点亮前祝福墙
- *      （本人可读、他人 .is-locked 且 DOM 中不出现他人 wish/name）；
- *   3. 停服 → 用 LIGHT_AT 已过去的时间 + 同一份数据重启 → 打开页面验证缩短版揭幕、
- *      自动开墙、全量可读、树上挂饰点击联动（真实 canvas 点击 → 打开墙 + 卡片高亮）；
- *   4. 期间校验：控制台无 error、无 404、移动端无横向滚动、API 原始 JSON 不泄露他人文字
- *      （点亮前 ornaments 不含 wish/name）、点亮后 wishes 全量、点亮后写祝福 409 LOCKED；
- *   5. 截图统一输出 .qa/qa-*.png，结果汇总到 .qa/qa-report.json，失败时打印清晰断言信息。
+ * 覆盖契约 docs/MULTI-TREE.md 的关键验收：
+ *   A. 入口种树（/）→ 分享链接 /t/<treeId> → 分享完成层
+ *   B. 第二个身份（朋友）打开树页写祝福 → 第二次 409 LIMIT_REACHED → 结果页「我也种一棵树」
+ *   C. 朋友通过 result 页 CTA 种自己的树（2 棵树）；同 cid 再建树 409 TREE_EXISTS；GET /api/my
+ *   D. 两棵树数据隔离；点亮前 API 原始 JSON / DOM 都不泄漏他人 wish/name
+ *   E. 树主改名（PATCH /api/tree/:id）→ 页面标题联动；管理页多树/删除
+ *   F. 旧 v1 单树数据迁移成 /t/legacy（祝福不丢）
+ *   G. 点亮后：缩短版揭幕 → 自动开墙 → 各自全量可读、witness 去重、写/种树/改名 409 LOCKED
+ * 并校验：控制台无 error、网络无 4xx、移动端无横向滚动。
+ * 截图统一输出 .qa/qa-*.png，结果写 .qa/qa-report.json + .qa/qa-report.md。
  *
- * 前置：需要一个已运行的常驻无头 Edge（由 Lead 用更高权限启动）：
+ * 前置：需要一个已运行的常驻无头 Edge（由 Lead 启动）：
  *   CDP_PORT=9223 node scripts/browser.mjs
- * 本脚本不会自己 spawn 浏览器、不会杀任何 msedge 进程。
- *
- * 可选环境变量：
- *   CDP_PORT  连接哪个 CDP 端口（默认 9223）
- *   QA_PORT   临时服务器端口（默认 8791；被占用会直接报错，避免误连别人的服务）
+ * 本脚本不会自己 spawn 浏览器、不会杀任何 msedge 进程，也不碰 .data/。
  */
 
 import { spawn } from 'node:child_process';
@@ -37,42 +32,55 @@ const PORT = Number(process.env.QA_PORT || 8791);
 const BASE = `http://127.0.0.1:${PORT}`;
 const OUT_DIR = join(ROOT, '.qa');
 const DATA_FILE = join(OUT_DIR, 'qa-data.json');
+const LEGACY_DATA_FILE = join(OUT_DIR, 'qa-legacy-data.json');
 const SECRET = 'qa-secret-2026-12-24-do-not-use-in-production';
 const ADMIN_KEY = 'qa-admin-key';
 
-/* 点亮前的「现在」由真实时间决定：默认 LIGHT_AT（2026-12-24 20:00）远在未来 → growing。
- * 点亮阶段重启时把 START_AT / LIGHT_AT 都设到过去，制造「时间已经走过 12/24」的效果。 */
-const LIT_START_AT = '2026-12-01T00:00:00+08:00';
 const LIT_LIGHT_AT = '2026-12-04T20:00:00+08:00';
-const SEED_COUNT = 15;
+const TREE_ID_RE = /^[a-z0-9]{8}$/;
 
-const OWNER_WISH = '愿这棵树上的每个祝福都被看见。';
 const OWNER_NAME = '小粉';
+const OWNER_WISH = '愿这棵树上的每个祝福都被看见。';
+const FRIEND_NAME = '阿橘';
+const FRIEND_WISH = '祝你今年冬天，想见的人都能见到。';
+const RENAMED_NAME = '小粉改名';
 
-/* 预热的 15 条祝福：走真实 POST /api/wish（每个 cid 只能挂 1 条 → 15 个 cid × 1 条）。
- * 这些文字必须足够独特，才能用来断言「点亮前 DOM / API 原始 JSON 里不出现」。 */
-const SEED_WISHES = [
-  '愿今年冬天，想见的人都能见到。',
+/* 朋友之外的路人：给树 A / 树 B 各挂一些祝福，用于数量 / 隔离 / 全量断言 */
+const CROWD_WISHES = [
   '希望外婆的身体一天比一天好。',
   '愿所爱之人平安，所念之事顺遂。',
   '明年想带爸妈去看一次海。',
   '愿我在春天之前，把冬天熬过去。',
   '祝你今晚睡个好觉，明天也顺利。',
   '想和喜欢的人一起看一场雪。',
-  '愿我们都在各自的路上，越走越亮。',
-  '希望明年的我，比今年更勇敢一点。',
-  '愿妈妈少操一点心，多笑几次。',
-  '想回家了，愿回家的路一直通畅。',
-  '愿所有的等待，都有回音。',
-  '希望考研上岸，能去想去的地方。',
-  '愿我的朋友都能被温柔以待。',
-  '今年想学会一件一直没学会的事。',
 ];
-const SEED_NAMES = [
-  '阿橘', '豆豆', '小满', '远山', '冬冬',
-  '阿糖', '木木', '小鹿', '星河', '老周',
-  '阿蓝', '果冻', 'Nina', '一只熊', '雪球',
-];
+const CROWD_NAMES = ['豆豆', '小满', '远山', '冬冬', '阿糖', '木木'];
+const CROWD_CIDS = CROWD_WISHES.map((_, i) => `qacrowd${String(i).padStart(2, '0')}${'0'.repeat(22)}`);
+const TREE_B_WISHES = ['愿我们都在各自的路上，越走越亮。', '愿所有的等待，都有回音。'];
+const TREE_B_NAMES = ['小鹿', '星河'];
+
+/* 旧版 v1 快照（迁移测试） */
+const LEGACY_OLD_WISHES = ['旧版本的第一个祝福，迁移后不能丢。', '旧版本的第二个祝福，也要在 legacy 树上。'];
+const LEGACY_HOST = '老张';
+
+const SHOT_DESCRIPTIONS = {
+  'qa-01-landing-mobile.png': '入口：种一棵我的圣诞树（390×844，未种树）',
+  'qa-02-landing-desktop.png': '入口桌面 1280×800',
+  'qa-03-share-done-mobile.png': '种树成功 + 分享链接层',
+  'qa-04-tree-owner-mobile.png': '自己树的树页（host-bar / 挂一个祝福 / 倒计时）',
+  'qa-05-tree-visitor-mobile.png': '朋友打开分享链接（访客视角）',
+  'qa-06-composer-mobile.png': '朋友写祝福的 composer（一屏）',
+  'qa-07-result-friend-mobile.png': '朋友挂上祝福的结果页（含「我也种一棵树」）',
+  'qa-08-my-tree-mobile.png': '入口「我的树」卡片（已有树：我的圣诞树 / 把链接发给朋友）',
+  'qa-09-treeB-owner-mobile.png': '朋友种下的第二棵树（owner 视角）',
+  'qa-10-wall-growing-mobile.png': '点亮前祝福墙（本人可读 / 他人锁定）',
+  'qa-11-legacy-mobile.png': '旧 v1 数据迁移后的 /t/legacy',
+  'qa-12-reveal-mobile.png': '点亮揭幕（缩短版）',
+  'qa-13-wall-lit-mobile.png': '点亮后祝福墙（全量可读）',
+  'qa-14-treeB-lit-mobile.png': '第二棵树点亮后（数据隔离 + 各自全量）',
+  'qa-15-lit-desktop.png': '点亮后桌面 1280×800',
+  'qa-16-share-card-mobile.png': '朋友挂完祝福后的「保存我的祝福卡」（1080×1440）',
+};
 
 /* ------------------------------------------------------------------ *
  * 断言 / 报告
@@ -80,6 +88,7 @@ const SEED_NAMES = [
 
 const checks = [];
 const screenshots = [];
+const pageErrors = [];
 let currentPhase = 'setup';
 let phaseErrorMark = 0;
 
@@ -91,28 +100,32 @@ function phase(name) {
 
 const expect = (name, condition, detail) => {
   const ok = Boolean(condition);
-  let text = detail === undefined ? '' : typeof detail === 'string' ? detail : JSON.stringify(detail);
+  const text = detail === undefined ? '' : typeof detail === 'string' ? detail : JSON.stringify(detail);
   checks.push({ phase: currentPhase, name, ok, detail: text });
   console.log(`${ok ? '✔' : '✘'} ${name}${ok || !text ? '' : `\n    → ${text}`}`);
   return ok;
 };
 
-/** 流程关键断言：失败立即抛出（给出清晰断言信息，由 main 统一收尾） */
 function must(condition, name, detail) {
   if (expect(name, condition, detail)) return;
   const text = detail === undefined ? '' : typeof detail === 'string' ? detail : JSON.stringify(detail);
   throw new Error(`断言失败：${name}${text ? `\n  ${text}` : ''}`);
 }
 
+function assertPhaseClean(label) {
+  const errors = pageErrors.slice(phaseErrorMark);
+  expect(`${label} 控制台无 error / 网络无 4xx`, errors.length === 0, errors.slice(0, 8));
+}
+
 /* ------------------------------------------------------------------ *
- * HTTP（Node 侧，直接断言服务端原始响应）
+ * HTTP（Node 侧直接断言服务端原始响应）
  * ------------------------------------------------------------------ */
 
 async function http(path, { method = 'GET', body, token, headers = {} } = {}) {
   const init = { method, cache: 'no-store', headers: { Accept: 'application/json', ...headers } };
   if (body !== undefined) init.headers['Content-Type'] = 'application/json';
   if (token) init.headers.Authorization = `Bearer ${token}`;
-  if (body !== undefined) init.body = JSON.stringify(body);
+  if (body !== undefined) init.body = typeof body === 'string' ? body : JSON.stringify(body);
   const res = await fetch(BASE + path, init);
   const text = await res.text();
   let json = null;
@@ -124,42 +137,27 @@ async function http(path, { method = 'GET', body, token, headers = {} } = {}) {
   return { status: res.status, ok: res.ok, text, json };
 }
 
-async function waitHealth(timeout = 20000) {
+async function waitHealth(timeout = 25000) {
   const deadline = Date.now() + timeout;
-  let lastError = null;
   while (Date.now() < deadline) {
     try {
       const res = await fetch(`${BASE}/api/health`, { cache: 'no-store' });
       if (res.ok) return await res.json();
-    } catch (error) {
-      lastError = error;
+    } catch {
+      /* not ready */
     }
     await sleep(120);
   }
-  throw new Error(`服务器 20s 内未就绪：${BASE}/api/health${lastError ? `（${lastError.message}）` : ''}`);
+  throw new Error(`服务器 25s 内未就绪：${BASE}/api/health`);
 }
 
-/** 启动独立的 server.mjs（stdio 全 ignore：受限沙箱里不要开管道） */
 let serverProc = null;
 async function startServer(extraEnv, label) {
-  const env = {
-    ...process.env,
-    PORT: String(PORT),
-    DATA_FILE,
-    SECRET,
-    ADMIN_KEY,
-    NODE_ENV: 'test',
-    ...extraEnv,
-  };
-  serverProc = spawn(process.execPath, ['server.mjs'], {
-    cwd: ROOT,
-    env,
-    stdio: 'ignore',
-    windowsHide: true,
-  });
+  const env = { ...process.env, PORT: String(PORT), DATA_FILE, SECRET, ADMIN_KEY, NODE_ENV: 'test', ...extraEnv };
+  serverProc = spawn(process.execPath, ['server.mjs'], { cwd: ROOT, env, stdio: 'ignore', windowsHide: true });
   serverProc.on('error', (error) => console.error('[qa] server spawn error:', error.message));
   const health = await waitHealth();
-  console.log(`[qa] ${label} server ready: phase=${health.phase} total=${health.total}（${BASE}）`);
+  console.log(`[qa] ${label} server ready: phase=${health.phase} trees=${health.trees} wishes=${health.wishes}（${BASE}）`);
   return health;
 }
 
@@ -187,11 +185,10 @@ async function stopServer() {
   await sleep(250);
 }
 
-/** 清掉上一次的 QA 数据（只碰 .qa/qa-data.json*，不碰 .data/ 和别人的截图） */
 function cleanQaData() {
   mkdirSync(OUT_DIR, { recursive: true });
   for (const name of readdirSync(OUT_DIR)) {
-    if (name.startsWith('qa-data.json')) {
+    if (name.startsWith('qa-data.json') || name.startsWith('qa-legacy-data.json')) {
       try {
         rmSync(join(OUT_DIR, name), { force: true, recursive: true });
       } catch {
@@ -199,6 +196,26 @@ function cleanQaData() {
       }
     }
   }
+}
+
+/* ---- API 小工具 ---- */
+
+async function apiSession(cid) {
+  const res = await http('/api/session', { method: 'POST', body: cid ? { cid } : {} });
+  must(res.status === 200 && res.json?.token, `POST /api/session（${cid || '随机 cid'}）`, res);
+  return res.json;
+}
+
+async function apiCreateTree(token, hostName) {
+  return http('/api/tree', { method: 'POST', token, body: { hostName } });
+}
+
+async function apiWish(treeId, token, body) {
+  return http(`/api/tree/${encodeURIComponent(treeId)}/wish`, { method: 'POST', token, body });
+}
+
+async function apiTree(treeId, token) {
+  return http(`/api/tree/${encodeURIComponent(treeId)}`, { token });
 }
 
 /* ------------------------------------------------------------------ *
@@ -216,7 +233,7 @@ class CDP {
       if (msg.id && this.pending.has(msg.id)) {
         const { resolve, reject } = this.pending.get(msg.id);
         this.pending.delete(msg.id);
-        if (msg.error) reject(new Error(`${msg.error.message}${msg.error.data ? `: ${msg.error.data}` : ''}`));
+        if (msg.error) reject(new Error(msg.error.message));
         else resolve(msg.result);
         return;
       }
@@ -253,7 +270,7 @@ class CDP {
     this.handlers.set(method, list);
   }
 
-  once(method, timeout = 20000, sessionId = null) {
+  once(method, timeout = 25000, sessionId = null) {
     return new Promise((resolve) => {
       const handler = {
         sessionId,
@@ -284,11 +301,6 @@ class CDP {
   }
 }
 
-/* ------------------------------------------------------------------ *
- * 主流程状态
- * ------------------------------------------------------------------ */
-
-const pageErrors = [];
 let cdp = null;
 let sessionId = null;
 let targetId = null;
@@ -299,21 +311,15 @@ async function connectBrowser() {
     return res.json();
   });
   console.log(`[qa] 连接常驻浏览器：${version.Browser}（CDP ${CDP_PORT}）`);
-
   cdp = new CDP(version.webSocketDebuggerUrl);
   await cdp.ready();
-
   const created = await cdp.send('Target.createTarget', { url: 'about:blank' });
   targetId = created.targetId;
   const attached = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
   sessionId = attached.sessionId;
-
   await cdp.send('Page.enable', {}, sessionId);
   await cdp.send('Runtime.enable', {}, sessionId);
   await cdp.send('Network.enable', {}, sessionId);
-
-  // 固定媒体特性：走「正常动效」路径（否则某些无头环境默认 prefers-reduced-motion: reduce，
-  // 揭幕会被缩短到 1.2s，QA 就测不到标准动效与时长）
   try {
     await cdp.send(
       'Emulation.setEmulatedMedia',
@@ -323,16 +329,13 @@ async function connectBrowser() {
   } catch (error) {
     console.warn('[qa] 无法设置 prefers-reduced-motion（继续运行）：', error.message);
   }
-
   cdp.on('Runtime.exceptionThrown', (params) => {
     const d = params.exceptionDetails || {};
     pageErrors.push({ phase: currentPhase, kind: 'exception', text: d.exception?.description || d.text || 'unknown' });
   }, sessionId);
   cdp.on('Runtime.consoleAPICalled', (params) => {
     if (params.type !== 'error') return;
-    const text = (params.args || [])
-      .map((arg) => (arg.value !== undefined ? String(arg.value) : arg.description || ''))
-      .join(' ');
+    const text = (params.args || []).map((arg) => (arg.value !== undefined ? String(arg.value) : arg.description || '')).join(' ');
     pageErrors.push({ phase: currentPhase, kind: 'console.error', text });
   }, sessionId);
   cdp.on('Network.responseReceived', (params) => {
@@ -387,24 +390,46 @@ async function setViewport(width, height, dpr, mobile) {
   await sleep(350);
 }
 
-/**
- * 在「下一次导航」开始前注入时间线探针：
- * 记录 #reveal / #reveal-witness / #wall 首次可见的 performance.now()，
- * 以及 document.visibilityState 的变化。这样后面 4~5 秒的高清截图不会污染揭幕时长测量。
- */
+async function navigate(url) {
+  const loaded = cdp.once('Page.loadEventFired', 25000, sessionId);
+  await cdp.send('Page.navigate', { url }, sessionId);
+  const event = await loaded;
+  if (!event) throw new Error(`页面加载超时：${url}`);
+}
+
+async function shot(name) {
+  const file = join(OUT_DIR, name);
+  const response = await Promise.race([
+    cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: false }, sessionId),
+    sleep(45000).then(() => {
+      throw new Error('页面截图超时（45s）');
+    }),
+  ]);
+  writeFileSync(file, Buffer.from(response.data, 'base64'));
+  screenshots.push(name);
+  console.log(`[qa] 截图 → .qa/${name}`);
+}
+
+async function expectNoHorizontalScroll(label) {
+  const metrics = await evaluate(String.raw`(() => {
+    const doc = document.documentElement;
+    const body = document.body;
+    return {
+      innerWidth: window.innerWidth,
+      docScrollWidth: doc ? doc.scrollWidth : 0,
+      bodyScrollWidth: body ? body.scrollWidth : 0,
+      innerHeight: window.innerHeight,
+    };
+  })()`);
+  const ok = metrics.docScrollWidth <= metrics.innerWidth && metrics.bodyScrollWidth <= metrics.innerWidth + 1;
+  expect(`${label} 无横向滚动`, ok, metrics);
+  return ok;
+}
+
+/** 导航前注入时间线探针，稳定测量「缩短版揭幕」时长（不受截图阻塞影响） */
 async function installTimelineProbe() {
   const source = String.raw`(() => {
-    const mark = {
-      readyAt: performance.now(),
-      revealAt: null,
-      wallAt: null,
-      witnessAt: null,
-      witnessText: '',
-      bodyAtReveal: '',
-      bodyAtWall: '',
-      visibility: [],
-      hiddenSeen: false,
-    };
+    const mark = { readyAt: performance.now(), revealAt: null, wallAt: null, witnessAt: null, witnessText: '', bodyAtReveal: '', bodyAtWall: '', visibility: [], hiddenSeen: false };
     window.__qaTimeline = mark;
     const noteVisibility = () => {
       const state = document.visibilityState;
@@ -432,19 +457,13 @@ async function installTimelineProbe() {
           mark.witnessText = (witness.textContent || '').trim();
         }
         if (wall) {
-          // 用 MutationObserver 同步记录「开墙」时刻，比 25ms 轮询更不容易被主线程渲染挤掉
           if (!mark.wallObserved) {
             mark.wallObserved = true;
-            new MutationObserver(() => recordWall(wall)).observe(wall, {
-              attributes: true,
-              attributeFilter: ['hidden'],
-            });
+            new MutationObserver(() => recordWall(wall)).observe(wall, { attributes: true, attributeFilter: ['hidden'] });
           }
           recordWall(wall);
         }
-      } catch (error) {
-        /* ignore */
-      }
+      } catch (error) { /* ignore */ }
       if (mark.wallAt === null) setTimeout(tick, 25);
     };
     tick();
@@ -452,230 +471,264 @@ async function installTimelineProbe() {
   await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source, runImmediately: false }, sessionId);
 }
 
-async function navigate(url) {
-  const loaded = cdp.once('Page.loadEventFired', 25000, sessionId);
-  await cdp.send('Page.navigate', { url }, sessionId);
-  const event = await loaded;
-  if (!event) throw new Error(`页面加载超时：${url}`);
+/* ------------------------------------------------------------------ *
+ * 页面辅助
+ * ------------------------------------------------------------------ */
+
+async function clearIdentity() {
+  await evaluate(String.raw`(() => { try { localStorage.clear(); } catch (error) {} return true; })()`);
 }
 
-async function shot(name) {
-  const shotName = name.startsWith('qa-') ? name : `qa-${name}`;
-  const file = join(OUT_DIR, shotName);
-  const response = await Promise.race([
-    cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: false }, sessionId),
-    sleep(45000).then(() => {
-      throw new Error('页面截图超时（45s）');
-    }),
-  ]);
-  writeFileSync(file, Buffer.from(response.data, 'base64'));
-  screenshots.push(shotName);
-  console.log(`[qa] 截图 → .qa/${shotName}`);
+async function setIdentity(cid, token) {
+  await evaluate(String.raw`(() => {
+    try {
+      localStorage.setItem('tree.cid', ${JSON.stringify(cid || '')});
+      localStorage.setItem('tree.token', ${JSON.stringify(token || '')});
+    } catch (error) { /* ignore */ }
+    return true;
+  })()`);
 }
 
-/** 断言当前页面没有横向滚动（移动端布局硬要求） */
-async function expectNoHorizontalScroll(label) {
-  const metrics = await evaluate(String.raw`(() => {
-    const doc = document.documentElement;
-    const body = document.body;
+async function readIdentity() {
+  return evaluate(String.raw`(() => ({
+    cid: localStorage.getItem('tree.cid') || '',
+    token: localStorage.getItem('tree.token') || '',
+  }))()`);
+}
+
+async function waitLanding() {
+  await waitForExpr(
+    String.raw`document.body.dataset.page === 'landing' && !document.getElementById('landing').hidden`,
+    { timeout: 25000, label: '入口页（landing）渲染完成' }
+  );
+}
+
+async function waitTreePage() {
+  await waitForExpr(
+    String.raw`document.body.dataset.page === 'tree' && !document.getElementById('tree-page').hidden`,
+    { timeout: 25000, label: '树页（tree-page）渲染完成' }
+  );
+  await waitForExpr(String.raw`(document.getElementById('stat-total').textContent || '').trim() !== '—'`, {
+    timeout: 25000,
+    label: '树页总数已加载',
+  });
+}
+
+async function gotoLanding() {
+  await navigate(`${BASE}/`);
+  await waitLanding();
+}
+
+async function gotoTree(treeId) {
+  await navigate(`${BASE}/t/${treeId}`);
+  await waitTreePage();
+}
+
+function clean(text) {
+  return String(text || '').replace(/\s+/g, ' ').trim();
+}
+
+async function pageSnapshot() {
+  return evaluate(String.raw`(() => {
+    const g = (id) => document.getElementById(id);
+    const clean = (text) => String(text || '').replace(/\s+/g, ' ').trim();
     return {
-      innerWidth: window.innerWidth,
-      docScrollWidth: doc ? doc.scrollWidth : 0,
-      bodyScrollWidth: body ? body.scrollWidth : 0,
-      innerHeight: window.innerHeight,
+      page: document.body.dataset.page || '',
+      bodyClass: document.body.className,
+      phase: document.body.dataset.phase || '',
+      title: document.title,
+      brand: clean(g('brand-title')?.textContent),
+      landingHidden: Boolean(g('landing')?.hidden),
+      landingTitle: clean(g('landing-title')?.textContent),
+      landingSub: clean(g('landing-sub')?.textContent),
+      createBtn: clean(g('btn-create-tree')?.textContent),
+      treePageHidden: Boolean(g('tree-page')?.hidden),
+      heroTitle: clean(g('hero-title')?.textContent),
+      heroSub: clean(g('hero-sub')?.textContent),
+      heroNote: clean(g('hero-note')?.textContent),
+      heroNoteHidden: Boolean(g('hero-note')?.hidden),
+      heroCountdown: clean(g('hero-countdown')?.textContent),
+      heroCountdownHidden: Boolean(g('hero-countdown')?.hidden),
+      total: clean(g('stat-total')?.textContent),
+      growth: clean(g('stat-growth')?.textContent),
+      hang: clean(g('btn-hang')?.textContent),
+      hangHidden: Boolean(g('btn-hang')?.hidden),
+      wallBtn: clean(g('btn-wall')?.textContent),
+      wallBtnHidden: Boolean(g('btn-wall')?.hidden),
+      myTreeHidden: Boolean(g('my-tree-card')?.hidden),
+      myTreeTitle: clean(g('my-tree-title')?.textContent),
+      myTreeCount: clean(g('my-tree-count')?.textContent),
+      hostBarHidden: Boolean(g('host-bar')?.hidden),
+      hostBarTitle: clean(g('host-bar-title')?.textContent),
+      landingErrorHidden: Boolean(g('landing-error')?.hidden),
+      landingErrorMessage: clean(g('landing-error')?.textContent),
+      shareDoneHidden: Boolean(g('share-done')?.hidden),
+      shareLink: String(g('share-link')?.value || ''),
+      shareDoneTitle: clean(g('share-done-title')?.textContent),
+      shareDoneHeading: clean(g('share-done-heading')?.textContent),
+      resultHidden: Boolean(g('result')?.hidden),
+      resultNo: clean(g('result-no')?.textContent),
+      resultWish: clean(g('result-wish')?.textContent),
+      resultKicker: clean(document.querySelector('#result .result-kicker')?.textContent),
+      plantBtn: clean(g('btn-plant')?.textContent),
+      composerHidden: Boolean(g('composer')?.hidden),
+      composerQuota: clean(g('composer-quota')?.textContent),
+      wallHidden: Boolean(g('wall')?.hidden),
+      wallTitle: clean(g('wall-title')?.textContent),
+      wallCount: clean(g('wall-count')?.textContent),
+      wallKicker: clean(g('wall-kicker')?.textContent),
+      toastHidden: Boolean(g('toast')?.hidden),
+      toast: clean(g('toast')?.textContent),
     };
   })()`);
-  const ok = metrics.docScrollWidth <= metrics.innerWidth && metrics.bodyScrollWidth <= metrics.innerWidth + 1;
-  expect(`${label} 无横向滚动`, ok, metrics);
-  return ok;
 }
 
-function assertPhaseClean(label) {
-  const errors = pageErrors.slice(phaseErrorMark);
-  expect(`${label} 控制台无 error / 网络无 4xx`, errors.length === 0, errors.slice(0, 8));
+function treeTitleOf(snapshot) {
+  return `${snapshot.brand} ${snapshot.heroTitle} ${snapshot.title}`;
 }
 
 /* ------------------------------------------------------------------ *
- * 数据预热（走真实公开 API）
+ * A0：点亮前服务启动 + API 基础契约
  * ------------------------------------------------------------------ */
 
-function seedCid(index) {
-  // 规则「每个 cid 只能挂 1 个祝福」：预热 15 条需要 15 个不同 cid（6 + 2 + 24 = 32 位）
-  return `qaseed${String(index).padStart(2, '0')}${'0'.repeat(24)}`;
+async function phaseApiBasics() {
+  phase('A0 · 点亮前服务启动 + API 基础契约');
+  const health = await waitHealth();
+  expect('/api/health phase = growing', health.phase === 'growing', health.phase);
+  expect('/api/health 含 trees=0、wishes=0', health.trees === 0 && health.wishes === 0, health);
+
+  const missing = await http('/api/tree/aaaaaaaa');
+  expect('GET /api/tree/<不存在> → 404 NOT_FOUND', missing.status === 404 && missing.json?.error?.code === 'NOT_FOUND', missing.status);
+
+  const noAuth = await http('/api/tree', { method: 'POST', body: { hostName: '小粉' } });
+  expect('未带 token POST /api/tree → 401 UNAUTHORIZED', noAuth.status === 401 && noAuth.json?.error?.code === 'UNAUTHORIZED', noAuth.status);
+
+  const myNoAuth = await http('/api/my');
+  expect('未带 token GET /api/my → 401', myNoAuth.status === 401, myNoAuth.status);
+
+  const probeSession = await apiSession('qaprobe' + '0'.repeat(24));
+  const bad1 = await apiCreateTree(probeSession.token, '');
+  expect('种树名字为空 → 400 BAD_INPUT', bad1.status === 400 && bad1.json?.error?.code === 'BAD_INPUT', bad1.status);
+  const bad2 = await apiCreateTree(probeSession.token, '一二三四五六七八九十一二三');
+  expect('种树名字超 12 字 → 400 BAD_INPUT', bad2.status === 400 && bad2.json?.error?.code === 'BAD_INPUT', bad2.status);
 }
 
-async function seedWishes() {
-  const tokens = new Map();
-  const records = [];
-  for (let i = 0; i < SEED_COUNT; i += 1) {
-    const cid = seedCid(i);
-    let token = tokens.get(cid);
-    if (!token) {
-      const session = await http('/api/session', { method: 'POST', body: { cid } });
-      must(session.status === 200 && session.json && session.json.token, `预热：/api/session 成功（cid ${cid}）`, session);
-      token = session.json.token;
-      tokens.set(cid, token);
-    }
-    const created = await http('/api/wish', {
-      method: 'POST',
-      token,
-      body: {
-        wish: SEED_WISHES[i],
-        name: SEED_NAMES[i],
-        shape: ['ball', 'star', 'bell', 'candy', 'snowflake'][i % 5],
-        color: ['gold', 'ice', 'pearl', 'rose', 'pine', 'crimson'][i % 6],
-      },
-    });
-    must(created.status === 201, `预热第 ${i + 1} 条祝福成功（201）`, `${created.status} ${created.text.slice(0, 200)}`);
-    records.push(created.json.ornament);
-  }
-  return records;
-}
+/* ------------------------------------------------------------------ *
+ * A1：入口种树 → 分享链接 → 自己的树
+ * ------------------------------------------------------------------ */
 
-/* ================================================================== *
- * 阶段 A：点亮前（growing）
- * ================================================================== */
-
-async function phaseGrowingApi(seedRecords) {
-  phase('A0 · 点亮前 API 断言（服务端原始 JSON）');
-
-  const anonymous = await http('/api/state');
-  must(anonymous.status === 200 && anonymous.json, 'GET /api/state 匿名可用（200）', anonymous.status);
-  const state = anonymous.json;
-  expect('phase = growing', state.phase === 'growing', state.phase);
-  expect('total = 预热条数', state.total === SEED_COUNT, `${state.total} != ${SEED_COUNT}`);
-  expect('点亮前 wishes === null', state.wishes === null, state.wishes);
-  expect('匿名 mine = []', Array.isArray(state.mine) && state.mine.length === 0, state.mine);
-  expect('ornaments 数量 = total', Array.isArray(state.ornaments) && state.ornaments.length === SEED_COUNT, state.ornaments?.length);
-
-  const bareKeys = ['at', 'color', 'id', 'shape', 'slot'];
-  const leaked = (state.ornaments || []).filter((ornament) => 'wish' in ornament || 'name' in ornament);
-  const wrongKeys = (state.ornaments || []).filter((ornament) => {
-    const keys = Object.keys(ornament).sort();
-    return keys.length !== bareKeys.length || keys.join(',') !== bareKeys.join(',');
-  });
-  expect('ornaments 不含 wish/name 字段', leaked.length === 0, leaked.slice(0, 3));
-  expect('ornaments 字段仅为 id/slot/shape/color/at', wrongKeys.length === 0, wrongKeys.slice(0, 3));
-
-  const raw = anonymous.text;
-  const leakedWishes = SEED_WISHES.filter((wish) => raw.includes(wish));
-  const leakedNames = SEED_NAMES.filter((name) => raw.includes(name));
-  expect('原始 JSON 不含任何他人 wish 文本', leakedWishes.length === 0, leakedWishes);
-  expect('原始 JSON 不含任何他人 name', leakedNames.length === 0, leakedNames);
-  expect('原始 JSON 不含 "wish"/"name" 键', !/"wish"\s*:/.test(raw) && !/"name"\s*:/.test(raw), raw.slice(0, 400));
-  expect('growth 在 0..1', typeof state.growth === 'number' && state.growth >= 0 && state.growth <= 1, state.growth);
-  expect('growth 保留 3 位小数', Math.abs(state.growth * 1000 - Math.round(state.growth * 1000)) < 1e-9, state.growth);
-
-  // /api/state 带 token：本人 mine 可见，但 ornaments 仍是裸数据
-  const ownerSession = await http('/api/session', { method: 'POST', body: {} });
-  must(ownerSession.status === 200 && ownerSession.json?.token, '可创建匿名 QA 身份', ownerSession.status);
-  return { seedRecords };
-}
-
-async function phaseGrowingBrowser(seedRecords) {
-  phase('A1 · 点亮前首屏（移动端 390×844 / 桌面 1280×800）');
-
+async function phasePlantTree() {
+  phase('A1 · 入口种树 → 分享链接 → 自己的树');
   await setViewport(390, 844, 2, true);
-  await navigate(`${BASE}/`);
-  await waitForExpr(
-    String.raw`document.body.dataset.phase === 'growing' && (document.getElementById('stat-total').textContent || '').trim() !== '—'`,
-    { timeout: 25000, label: '点亮前首屏渲染完成（phase=growing、总数已填）' }
-  );
+  await clearIdentity();
+  await gotoLanding();
+  // 等 landing 的装饰挂饰（tree.setOrnaments(demo)）画出来再截图
+  await sleep(750);
 
-  const hero = await evaluate(String.raw`(() => {
-    const g = (id) => document.getElementById(id);
-    const countdown = g('hero-countdown');
-    const clean = (text) => String(text || '').replace(/\s+/g, ' ').trim();
-    return {
-      phase: document.body.dataset.phase || '',
-      total: clean(g('stat-total').textContent),
-      growth: clean(g('stat-growth').textContent),
-      countdownHidden: Boolean(countdown.hidden),
-      countdown: clean(countdown.textContent),
-      heroTitle: clean(g('hero-title').textContent),
-      hang: clean(g('btn-hang').textContent),
-      wall: clean(g('btn-wall').textContent),
-      wallHidden: Boolean(g('btn-wall').hidden),
-      note: clean(g('hero-note').textContent),
-      noteHidden: Boolean(g('hero-note').hidden),
-      brand: clean(g('brand-title').textContent),
-      title: document.title,
-      countdownNodes: countdown.children ? countdown.children.length : 0,
-    };
+  const landing = await pageSnapshot();
+  must(landing.page === 'landing' && !landing.landingHidden, '入口页可见（data-page=landing）', landing.page);
+  expect('入口标题为「种一棵我的圣诞树」', /种一棵.*我的圣诞树/.test(landing.landingTitle), landing.landingTitle);
+  expect('入口副标题提到「分享给朋友」', /分享给朋友|他们也能种/.test(landing.landingSub), landing.landingSub);
+  expect('入口有「种一棵我的树」按钮', /种一棵我的树/.test(landing.createBtn), landing.createBtn);
+  const nameHint = await evaluate(String.raw`(() => {
+    const label = document.querySelector('label[for="landing-name"]');
+    const input = document.getElementById('landing-name');
+    return { label: (label?.textContent || '').trim(), placeholder: (input?.placeholder || '').trim() };
   })()`);
+  expect('名字输入框提示会出现在标题里', /名字|标题/.test(`${nameHint.label} ${nameHint.placeholder}`), nameHint);
+  expect('未种树时「我的树」卡片隐藏', landing.myTreeHidden === true, landing.myTreeHidden);
+  await expectNoHorizontalScroll('入口页（390×844）');
+  await shot('qa-01-landing-mobile.png');
 
-  const state = (await http('/api/state')).json;
-  must(hero.phase === 'growing', '首屏 body[data-phase] = growing', hero.phase);
-  must(hero.total === String(state.total), '总数与 /api/state 一致', `${hero.total} != ${state.total}`);
-  must(hero.growth === `${Math.round(state.growth * 100)}%`, 'growth 与 /api/state 一致', `${hero.growth} != ${Math.round(state.growth * 100)}%`);
-  must(!hero.countdownHidden && hero.countdown.length > 0, '倒计时可见且有文案', hero);
-  expect('倒计时含「天/时」单位（距 12/24 仍有天数）', /天/.test(hero.countdown) && /时/.test(hero.countdown), hero.countdown);
-  expect('倒计时文案结构完整（距点亮 …）', hero.countdown.includes('距点亮'), hero.countdown);
-  expect('首屏标题为「把祝福挂上树」（还没挂过）', hero.heroTitle === '把祝福挂上树', hero.heroTitle);
-  must(/挂一个祝福/.test(hero.hang), 'CTA「挂一个祝福」可见', hero.hang);
-  expect('次 CTA「看看这棵树」可见', /看看这棵树/.test(hero.wall) && hero.wallHidden === false, { wall: hero.wall, hidden: hero.wallHidden });
-  expect('点亮前注脚可见（只有你自己看得到）', hero.noteHidden === false && /只有你自己看得到|只有你自己能看到/.test(hero.note), hero);
-  expect('站点标题默认「平安夜 · 祝福树」', hero.brand === '平安夜 · 祝福树', hero.brand);
-  await expectNoHorizontalScroll('首屏（390×844）');
-  await shot('qa-01-hero-mobile.png');
-
-  // 桌面 1280×800（DPR 1，避免大图截图卡住）
-  phase('A2 · 点亮前首屏（桌面 1280×800）');
   await setViewport(1280, 800, 1, false);
-  await sleep(900);
-  const desktop = await evaluate(String.raw`(() => ({
-    total: (document.getElementById('stat-total').textContent || '').trim(),
-    treeRect: (() => { const c = document.getElementById('tree-canvas'); const r = c.getBoundingClientRect(); return { w: r.width, h: r.height }; })(),
-  }))()`);
-  expect('桌面端总数仍正确', desktop.total === String(state.total), desktop.total);
-  expect('桌面端 canvas 铺满视口（宽 ≥ 1200）', desktop.treeRect.w >= 1200, desktop.treeRect);
-  await expectNoHorizontalScroll('首屏（1280×800）');
-  await shot('qa-02-hero-desktop.png');
-
-  // 回到移动端，进入 composer
+  await sleep(700);
+  await expectNoHorizontalScroll('入口页（1280×800）');
+  await shot('qa-02-landing-desktop.png');
   await setViewport(390, 844, 2, true);
-  await sleep(600);
+  await sleep(500);
 
-  phase('A3 · composer：选挂饰 / 选颜色 / 写祝福 / 字数 / 署名');
-  await evaluate(String.raw`document.getElementById('btn-hang').click(), true`);
-  await waitForExpr(String.raw`!document.getElementById('composer').hidden`, { timeout: 8000, label: 'composer 打开' });
-  // 等 sheetUp（0.46s）入场动画结束，截图才是最终不透明状态
+  await evaluate(String.raw`(() => {
+    const input = document.getElementById('landing-name');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    setter.call(input, ${JSON.stringify(OWNER_NAME)});
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  })()`);
+  await evaluate(String.raw`document.getElementById('btn-create-tree').click(), true`);
+  await waitForExpr(String.raw`!document.getElementById('share-done').hidden`, { timeout: 20000, label: '种树成功：分享完成层出现' });
   await sleep(700);
 
-  const composer = await evaluate(String.raw`(() => {
-    const g = (id) => document.getElementById(id);
-    return {
-      open: !g('composer').hidden,
-      shapes: document.querySelectorAll('#picker-shapes [data-shape]').length,
-      colors: document.querySelectorAll('#picker-colors [data-color]').length,
-      previewShown: (() => { const c = g('ornament-preview'); return c && c.width > 0 && c.height > 0; })(),
-      submitText: (g('btn-submit').textContent || '').replace(/\s+/g, ' ').trim(),
-      quota: (document.getElementById('composer-quota')?.textContent || '').trim(),
-    };
-  })()`);
-  expect('composer 已打开', composer.open);
-  expect('5 种挂饰形状', composer.shapes === 5, composer.shapes);
-  expect('6 种挂饰颜色', composer.colors === 6, composer.colors);
-  expect('挂饰预览 canvas 已绘制', composer.previewShown);
-  expect('提交按钮文案「挂上树」', /挂上树/.test(composer.submitText), composer.submitText);
-  expect('配额文案存在', /只能挂|还可以挂|挂满/.test(composer.quota), composer.quota);
-  expect('配额文案为「每人只能挂 1 个祝福」', /每人只能挂\s*1\s*个祝福/.test(composer.quota), composer.quota);
+  const shared = await pageSnapshot();
+  must(shared.shareDoneHidden === false, '种树成功后出现分享完成层', shared.shareDoneHidden);
+  expect('分享层大标题是树名「小粉的圣诞树」', /小粉的圣诞树/.test(shared.shareDoneHeading), shared.shareDoneHeading);
+  expect('分享层副标题提示「发给朋友 / 写祝福」', /发给朋友|写祝福/.test(shared.shareDoneTitle), shared.shareDoneTitle);
+  expect('分享链接为 /t/<8 位 base36>', /\/t\/[a-z0-9]{8}$/.test(shared.shareLink), shared.shareLink);
+  const treeAId = (shared.shareLink.match(/\/t\/([a-z0-9]{8})$/) || [])[1];
+  must(treeAId && TREE_ID_RE.test(treeAId), '从分享层拿到 treeId', treeAId);
+  expect('分享链接是只读输入框', await evaluate(String.raw`Boolean(document.getElementById('share-link').readOnly)`));
+  expect('分享层有「复制」与「打开我的树」按钮', await evaluate(String.raw`Boolean(document.getElementById('btn-copy-share')) && Boolean(document.getElementById('btn-share-open-tree'))`));
+  expect('分享层有复制提示（复制 / 长按）', /复制|长按/.test(await evaluate(String.raw`(document.getElementById('share-done-hint')?.textContent || '')`)));
+  await expectNoHorizontalScroll('分享完成层（390×844）');
+  await shot('qa-03-share-done-mobile.png');
 
-  // 选「星星」+「冰蓝」
-  await evaluate(String.raw`document.querySelector('#picker-shapes [data-shape="star"]').click(), true`);
-  await evaluate(String.raw`document.querySelector('#picker-colors [data-color="ice"]').click(), true`);
-  const selected = await evaluate(String.raw`(() => ({
-    shape: (document.querySelector('#picker-shapes .is-active') || {}).dataset?.shape || '',
-    color: (document.querySelector('#picker-colors .is-active') || {}).dataset?.color || '',
-    ariaChecked: (() => { const b = document.querySelector('#picker-shapes [data-shape="star"]'); return b ? b.getAttribute('aria-checked') || b.getAttribute('aria-pressed') || '' : ''; })(),
-  }))()`);
-  expect('形状选中态 .is-active = star', selected.shape === 'star', selected);
-  expect('颜色选中态 .is-active = ice', selected.color === 'ice', selected);
+  const ownerIdentity = await readIdentity();
+  must(ownerIdentity.token && ownerIdentity.cid, '种树后浏览器持有身份（cid+token）', ownerIdentity);
 
-  // 写入祝福 + 署名（触发 input 事件，让字数/状态联动）
-  const filled = await evaluate(String.raw`(() => {
-    const wish = ${JSON.stringify(OWNER_WISH)};
-    const name = ${JSON.stringify(OWNER_NAME)};
+  const duplicate = await apiCreateTree(ownerIdentity.token, '另一个名字');
+  must(duplicate.status === 409, '同 cid 再次 POST /api/tree → 409', duplicate.status);
+  expect('重复种树 error.code = TREE_EXISTS', duplicate.json?.error?.code === 'TREE_EXISTS', duplicate.json?.error);
+  expect('TREE_EXISTS 带回已有树 id', duplicate.json?.error?.tree?.id === treeAId, duplicate.json?.error?.tree);
+  expect('TREE_EXISTS 带回 sharePath', duplicate.json?.error?.sharePath === `/t/${treeAId}`, duplicate.json?.error?.sharePath);
+
+  const my = await http('/api/my', { token: ownerIdentity.token });
+  expect('GET /api/my 返回刚种的树（isOwner=true）', my.status === 200 && my.json?.tree?.id === treeAId && my.json?.tree?.isOwner === true, my.json);
+  const emptyTree = await apiTree(treeAId, ownerIdentity.token);
+  expect(
+    'GET /api/tree/<id>（树主）total=0、wishes=null',
+    emptyTree.status === 200 && emptyTree.json?.tree?.total === 0 && emptyTree.json?.wishes === null,
+    emptyTree.json
+  );
+
+  await evaluate(String.raw`document.getElementById('btn-share-open-tree').click(), true`);
+  await waitTreePage();
+  const ownerView = await pageSnapshot();
+  expect('打开自己的树：host-bar 可见', ownerView.hostBarHidden === false, ownerView.hostBarHidden);
+  expect('自己树上 host-bar 标题是「这是你的树」', /你的树/.test(ownerView.hostBarTitle), ownerView.hostBarTitle);
+  expect('树页标题含「小粉的圣诞树」', /小粉的圣诞树/.test(treeTitleOf(ownerView)), treeTitleOf(ownerView));
+  expect('树页 CTA「挂一个祝福」', /挂一个祝福/.test(ownerView.hang), ownerView.hang);
+  expect('树页总数 = 0', ownerView.total === '0', ownerView.total);
+  await expectNoHorizontalScroll('自己的树页（390×844）');
+  await shot('qa-04-tree-owner-mobile.png');
+
+  return { treeAId, ownerIdentity, ownerCid: ownerIdentity.cid };
+}
+
+/* ------------------------------------------------------------------ *
+ * A2：朋友打开链接写祝福 + 二次被拦 + result CTA 种自己的树
+ * ------------------------------------------------------------------ */
+
+async function phaseFriendFlow(treeAId) {
+  phase('A2 · 朋友打开树页写祝福 → 第二次被拦 → 我也种一棵树');
+  await clearIdentity();
+  await gotoTree(treeAId);
+
+  const visitor = await pageSnapshot();
+  expect('访客视角 host-bar 隐藏（不是我的树）', visitor.hostBarHidden === true, visitor.hostBarHidden);
+  expect('访客看到树标题含「小粉的圣诞树」', /小粉的圣诞树/.test(treeTitleOf(visitor)), treeTitleOf(visitor));
+  expect('访客 CTA「挂一个祝福」可见', /挂一个祝福/.test(visitor.hang) && visitor.hangHidden === false, visitor.hang);
+  expect('访客树页总数 = 0', visitor.total === '0', visitor.total);
+  await expectNoHorizontalScroll('访客树页（390×844）');
+  await shot('qa-05-tree-visitor-mobile.png');
+
+  await evaluate(String.raw`document.getElementById('btn-hang').click(), true`);
+  await waitForExpr(String.raw`!document.getElementById('composer').hidden`, { timeout: 10000, label: 'composer 打开' });
+  await sleep(700);
+  const composer = await pageSnapshot();
+  expect('composer 已打开', composer.composerHidden === false);
+  expect('composer 配额文案「每棵树，每人只能写 1 个祝福」', /每棵树.*每人.*1\s*个祝福/.test(composer.composerQuota), composer.composerQuota);
+  await evaluate(String.raw`(() => {
+    const wish = ${JSON.stringify(FRIEND_WISH)};
+    const name = ${JSON.stringify(FRIEND_NAME)};
     const ta = document.getElementById('wish-input');
     const ni = document.getElementById('name-input');
     const setTA = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
@@ -684,121 +737,24 @@ async function phaseGrowingBrowser(seedRecords) {
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     setIN.call(ni, name);
     ni.dispatchEvent(new Event('input', { bubbles: true }));
-    return {
-      wish: ta.value,
-      name: ni.value,
-      count: (document.getElementById('wish-count').textContent || '').trim(),
-      expected: Array.from(wish).length,
-      nameMaxLength: ni.getAttribute('maxlength'),
-    };
+    return true;
   })()`);
-  must(filled.wish === OWNER_WISH, '祝福已写入输入框', filled.wish);
-  expect('字数计数器 = 祝福码点数', filled.count === String(filled.expected), `${filled.count} != ${filled.expected}`);
-  expect('署名输入限制 12 字', filled.nameMaxLength === '12', filled.nameMaxLength);
-  expect('署名已写入', filled.name === OWNER_NAME, filled.name);
-
-  // 移动端 composer 必须「一屏」：不内部滚动、提交按钮与署名字段都在首屏视口内
-  const composerFit = await evaluate(String.raw`(() => {
-    const panel = document.querySelector('#composer .sheet-panel');
-    const submit = document.getElementById('btn-submit');
-    const name = document.getElementById('name-input');
-    const wishInput = document.getElementById('wish-input');
-    const rect = (node) => { const r = node.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom) }; };
-    return {
-      innerHeight: window.innerHeight,
-      submit: rect(submit),
-      name: rect(name),
-      wish: rect(wishInput),
-      panelClientHeight: panel.clientHeight,
-      panelScrollHeight: panel.scrollHeight,
-      panelScrollable: panel.scrollHeight > panel.clientHeight + 2,
-      submitVisible: submit.getBoundingClientRect().bottom <= window.innerHeight + 0.5,
-      nameVisible: name.getBoundingClientRect().bottom <= window.innerHeight + 0.5,
-      wishVisible: wishInput.getBoundingClientRect().bottom <= window.innerHeight + 0.5,
-    };
-  })()`);
-  expect('composer 在 390×844 一屏显示（提交按钮在视口内）', composerFit.submitVisible, composerFit);
-  expect('composer 面板无需内部滚动', !composerFit.panelScrollable, composerFit);
-  expect('composer 署名 / 祝福输入框都在首屏视口内', composerFit.nameVisible && composerFit.wishVisible, composerFit);
-
   await expectNoHorizontalScroll('composer（390×844）');
-  await shot('qa-03-composer-mobile.png');
+  await shot('qa-06-composer-mobile.png');
 
-  // 桌面端 composer 布局（1280×800，DPR 1）
-  await setViewport(1280, 800, 1, false);
-  await sleep(500);
-  await expectNoHorizontalScroll('composer（1280×800）');
-  await shot('qa-04-composer-desktop.png');
-  await setViewport(390, 844, 2, true);
-  await sleep(500);
-
-  phase('A4 · 提交 → 挂上动画 → result 页');
-  const plusBefore = (await http('/api/state')).json.total;
   await evaluate(String.raw`document.getElementById('btn-submit').click(), true`);
-  await waitForExpr(String.raw`!document.getElementById('result').hidden`, { timeout: 20000, label: 'result 页出现（含挂上动画）' });
+  await waitForExpr(String.raw`!document.getElementById('result').hidden`, { timeout: 20000, label: '朋友挂上祝福后 result 页出现' });
   await sleep(1200);
-
-  const expectedNo = plusBefore + 1;
-  const result = await evaluate(String.raw`(() => {
-    const g = (id) => document.getElementById(id);
-    const clean = (text) => String(text || '').replace(/\s+/g, ' ').trim();
-    return {
-      no: clean(g('result-no').textContent),
-      wish: clean(g('result-wish').textContent),
-      title: clean(g('result-title').textContent),
-      kicker: clean(document.querySelector('#result .result-kicker')?.textContent),
-      shareBtn: clean(g('btn-share-card').textContent),
-      meta: clean(g('result-meta').textContent),
-      ornamentCanvas: (() => { const c = g('result-ornament'); return c ? [c.width, c.height] : null; })(),
-      toast: g('toast').hidden ? '' : clean(g('toast').textContent),
-    };
-  })()`);
-  must(result.wish === OWNER_WISH, 'result 页显示刚写的祝福', result.wish);
-  expect(`result 页序号 = 第 ${expectedNo} 个`, result.no === String(expectedNo), `${result.no} != ${expectedNo}`);
-  expect('result 页标题含「挂上树了」', /挂上树了/.test(result.title), result.title);
-  expect('result 页 kicker 为「祝福已封存」', result.kicker === '祝福已封存', result.kicker);
-  expect('result 页有「生成我的封存卡」按钮', /封存卡/.test(result.shareBtn), result.shareBtn);
-  expect('result 页挂饰 canvas 已放大绘制', Array.isArray(result.ornamentCanvas) && result.ornamentCanvas[0] > 0, result.ornamentCanvas);
-  expect('提交后没有错误 toast', result.toast === '', result.toast);
-
-  // 新规则：每个 cid 只能挂 1 个祝福 —— 挂完 1 条后主 CTA 改成看树，第二次创建必须被 API 拒绝
-  const ownerToken = await evaluate(String.raw`localStorage.getItem('tree.token') || ''`);
-  must(ownerToken && ownerToken.length > 20, '页面持有本人 token（用于二次创建断言）', ownerToken?.slice(0, 10));
-  const hangAfter = await evaluate(String.raw`(() => {
-    const btn = document.getElementById('btn-hang');
-    const clean = (text) => String(text || '').replace(/\s+/g, ' ').trim();
-    return {
-      label: clean(btn.textContent),
-      disabled: Boolean(btn.disabled),
-      wallHidden: Boolean(document.getElementById('btn-wall').hidden),
-      heroTitle: clean(document.getElementById('hero-title').textContent),
-      note: clean(document.getElementById('hero-note')?.textContent),
-      noteHidden: Boolean(document.getElementById('hero-note')?.hidden),
-    };
-  })()`);
-  expect('挂上 1 条后主 CTA 变为「看看这棵树」', hangAfter.label === '看看这棵树', hangAfter);
-  expect('挂上 1 条后主 CTA 不再提供「挂祝福」', !/挂.*祝福/.test(hangAfter.label), hangAfter.label);
-  expect('挂上 1 条后第二个「看看这棵树」按钮隐藏（去重）', hangAfter.wallHidden === true, hangAfter);
-  expect('挂上 1 条后首屏标题变为「祝福挂好了」', hangAfter.heroTitle === '祝福挂好了', hangAfter.heroTitle);
-  expect('挂上 1 条后重复注脚隐藏', hangAfter.noteHidden === true, hangAfter);
-  const second = await http('/api/wish', {
-    method: 'POST',
-    token: ownerToken,
-    body: { wish: '第二个祝福应该被规则拒绝', shape: 'ball', color: 'gold' },
-  });
-  expect('同一 cid 第二次 POST /api/wish → 409', second.status === 409, second.status);
-  expect('第二次创建 error.code = LIMIT_REACHED', second.json?.error?.code === 'LIMIT_REACHED', second.json);
-  expect(
-    '第二次创建文案「每位访客最多挂 1 个祝福」',
-    /每位访客最多挂\s*1\s*个祝福/.test(second.json?.error?.message || ''),
-    second.json?.error
-  );
-
+  const result = await pageSnapshot();
+  must(result.resultWish === FRIEND_WISH, 'result 页显示朋友刚写的祝福', result.resultWish);
+  expect('result 页序号「第 1 个祝福」', result.resultNo === '1', result.resultNo);
+  expect('result 页 kicker「祝福已封存」', /祝福已封存/.test(result.resultKicker), result.resultKicker);
+  expect('result 页出现「我也种一棵树」CTA', /我也种一棵树/.test(result.plantBtn), result.plantBtn);
+  expect('提交后无错误 toast', result.toastHidden === true || result.toast === '', result.toast);
   await expectNoHorizontalScroll('result（390×844）');
-  await shot('qa-05-result-mobile.png');
+  await shot('qa-07-result-friend-mobile.png');
 
-  phase('A5 · 分享卡（1080×1440、含祝福与「第 N 个祝福」）');
-  // 在页面里 hook fillText，收集分享卡实际绘制的文字（不改产品文件，只在 QA 运行时注入）
+  // 多树版分享卡：点「保存我的祝福卡」→ #share-img 1080×1440，内容含该树 title + 「第 1 个祝福 · 已封存」
   await evaluate(String.raw`(() => {
     window.__qaFillTexts = [];
     if (!window.__qaFillHooked) {
@@ -817,584 +773,469 @@ async function phaseGrowingBrowser(seedRecords) {
     String.raw`(() => { const img = document.getElementById('share-img'); return !document.getElementById('share-modal').hidden && img && img.naturalWidth === 1080 && img.naturalHeight === 1440; })()`,
     { timeout: 20000, label: '分享卡弹窗打开且图片为 1080×1440' }
   );
-  const share = await evaluate(String.raw`(() => {
+  const shareCard = await evaluate(String.raw`(() => {
     const img = document.getElementById('share-img');
-    const modal = document.getElementById('share-modal');
     return {
-      open: !modal.hidden,
-      srcPrefix: (img.src || '').slice(0, 22),
       width: img.naturalWidth,
       height: img.naturalHeight,
-      hint: (modal.querySelector('.share-hint')?.textContent || '').trim(),
+      srcPrefix: (img.src || '').slice(0, 22),
       texts: (window.__qaFillTexts || []).join(''),
-      drawCalls: (window.__qaFillTexts || []).length,
     };
   })()`);
-  must(share.width === 1080 && share.height === 1440, '分享卡尺寸 = 1080×1440', `${share.width}×${share.height}`);
-  expect('分享卡为 data URL（长按可存图）', share.srcPrefix.startsWith('data:image/'), share.srcPrefix);
-  must(share.texts.includes(OWNER_WISH), '分享卡内容包含祝福正文', share.texts.slice(0, 400));
-  must(share.texts.includes(`第 ${expectedNo} 个祝福`), `分享卡内容包含「第 ${expectedNo} 个祝福」`, share.texts.slice(0, 400));
-  expect('分享卡含署名', share.texts.includes(OWNER_NAME), share.texts.slice(0, 200));
-  expect('分享卡绘制调用足够多（不是空图）', share.drawCalls > 50, share.drawCalls);
-  expect('长按保存提示存在', /长按/.test(share.hint), share.hint);
+  must(shareCard.width === 1080 && shareCard.height === 1440, '分享卡尺寸 = 1080×1440', `${shareCard.width}×${shareCard.height}`);
+  expect('分享卡为 data URL（可长按保存）', shareCard.srcPrefix.startsWith('data:image/'), shareCard.srcPrefix);
+  must(shareCard.texts.includes('小粉的圣诞树'), '分享卡内容包含该树 title「小粉的圣诞树」', shareCard.texts.slice(0, 400));
+  must(shareCard.texts.includes('第 1 个祝福'), '分享卡内容包含「第 1 个祝福 · 已封存」', shareCard.texts.slice(0, 400));
+  expect('分享卡含「已封存」状态', /已封存/.test(shareCard.texts), shareCard.texts.slice(0, 200));
   await expectNoHorizontalScroll('分享卡弹窗（390×844）');
-  await shot('qa-06-share-card-mobile.png');
-
-  // 关掉分享卡 + result
+  await shot('qa-16-share-card-mobile.png');
   await evaluate(String.raw`document.querySelector('#share-modal [data-close]').click(), true`);
-  await waitForExpr(String.raw`document.getElementById('share-modal').hidden`, { timeout: 5000, label: '分享卡关闭' });
-  await evaluate(String.raw`document.querySelector('#result [data-close]').click(), true`);
-  await waitForExpr(String.raw`document.getElementById('result').hidden`, { timeout: 5000, label: 'result 关闭' });
+  await waitForExpr(String.raw`document.getElementById('share-modal').hidden`, { timeout: 5000, label: '关闭分享卡弹窗' });
   await sleep(300);
 
-  phase('A5b · 每人只能挂 1 条：已挂满后的主 CTA 只能看树，不再打开 composer');
-  const ctaAfter = await evaluate(String.raw`(() => ({
-    label: (document.getElementById('btn-hang').textContent || '').replace(/\s+/g, ' ').trim(),
-    wallHidden: Boolean(document.getElementById('btn-wall').hidden),
-  }))()`);
-  expect('result 关闭后主 CTA 仍为「看看这棵树」', ctaAfter.label === '看看这棵树', ctaAfter);
-  await evaluate(String.raw`document.getElementById('btn-hang').click(), true`);
-  await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 8000, label: '主 CTA 打开祝福墙（而不是 composer）' });
-  expect('点击主 CTA 不会打开 composer（没有第二个入口）', await evaluate(String.raw`document.getElementById('composer').hidden`));
-  await evaluate(String.raw`document.getElementById('btn-wall-back').click(), true`);
-  await waitForExpr(String.raw`document.getElementById('wall').hidden`, { timeout: 8000, label: '关闭祝福墙，回到树' });
-  await sleep(300);
+  const friendIdentity = await readIdentity();
+  must(friendIdentity.token, '朋友已有身份 token', friendIdentity.token?.slice(0, 10));
 
-  phase('A6 · 点亮前祝福墙：本人可读、他人锁定且不泄露文字');
-  const totalGrowing = (await http('/api/state')).json.total;
-  await evaluate(String.raw`document.getElementById('btn-hang').click(), true`);
-  await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 8000, label: '祝福墙打开' });
-  await waitForExpr(
-    String.raw`document.querySelectorAll('#wall-grid .wish-card:not(.is-skeleton)').length >= ${totalGrowing}`,
-    { timeout: 12000, label: `祝福墙渲染 ${totalGrowing} 张卡片` }
+  const friendTree = await apiTree(treeAId, friendIdentity.token);
+  expect('朋友 GET 树：mine 含自己刚写的祝福', friendTree.status === 200 && friendTree.json?.mine?.[0]?.wish === FRIEND_WISH, friendTree.json?.mine);
+  expect('朋友 GET 树：wishes 仍为 null（点亮前）', friendTree.json?.wishes === null, friendTree.json?.wishes);
+  expect('朋友 GET 树：ornaments 不含 wish/name', (friendTree.json?.ornaments || []).every((o) => !('wish' in o) && !('name' in o)));
+  const second = await apiWish(treeAId, friendIdentity.token, { wish: '第二个祝福应该被拦', shape: 'ball', color: 'gold' });
+  expect('同一 cid 对同一棵树第二次写 → 409', second.status === 409, second.status);
+  expect('第二次写 error.code = LIMIT_REACHED', second.json?.error?.code === 'LIMIT_REACHED', second.json?.error);
+  expect('第二次写文案「每棵树每人只能写 1 个祝福」', /每棵树.*每人.*1\s*个祝福/.test(second.json?.error?.message || ''), second.json?.error);
+
+  await evaluate(String.raw`document.getElementById('btn-plant').click(), true`);
+  await waitLanding();
+  await sleep(500);
+  const landing2 = await pageSnapshot();
+  expect('点「我也种一棵树」回到入口', landing2.page === 'landing' && !landing2.landingHidden, landing2.page);
+  expect('朋友还没种过树：入口显示种树表单（我的树卡片隐藏）', landing2.myTreeHidden === true, landing2.myTreeHidden);
+  await evaluate(String.raw`(() => {
+    const input = document.getElementById('landing-name');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    setter.call(input, ${JSON.stringify(FRIEND_NAME)});
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  })()`);
+  await evaluate(String.raw`document.getElementById('btn-create-tree').click(), true`);
+  await waitForExpr(String.raw`!document.getElementById('share-done').hidden`, { timeout: 20000, label: '朋友种树成功：分享层出现' });
+  await sleep(600);
+  const friendShared = await pageSnapshot();
+  expect('朋友种树成功后分享层链接为 /t/<8 位>', /\/t\/[a-z0-9]{8}$/.test(friendShared.shareLink), friendShared.shareLink);
+  const treeBId = (friendShared.shareLink.match(/\/t\/([a-z0-9]{8})$/) || [])[1];
+  must(treeBId && TREE_ID_RE.test(treeBId) && treeBId !== treeAId, '拿到第二棵树 treeId 且与第一棵不同', treeBId);
+
+  const friendDuplicate = await apiCreateTree(friendIdentity.token, '再种一棵');
+  expect('朋友同 cid 再建树 → 409 TREE_EXISTS', friendDuplicate.status === 409 && friendDuplicate.json?.error?.code === 'TREE_EXISTS', friendDuplicate.status);
+  expect('TREE_EXISTS 带回的是朋友自己的树', friendDuplicate.json?.error?.tree?.id === treeBId, friendDuplicate.json?.error?.tree);
+
+  await gotoLanding();
+  await waitForExpr(String.raw`!document.getElementById('my-tree-card').hidden`, { timeout: 15000, label: '已种树后入口显示「我的树」卡片' });
+  const myCard = await pageSnapshot();
+  expect('「我的树」卡片标题含「阿橘的圣诞树」', /阿橘的圣诞树/.test(myCard.myTreeTitle), myCard.myTreeTitle);
+  expect('「我的树」卡片有祝福数文案', /祝福/.test(myCard.myTreeCount), myCard.myTreeCount);
+  // 已有树时入口大标题/副标题切换成「我的圣诞树」版本（无树时才是「种一棵我的圣诞树」）
+  expect('已有树时入口大标题为「我的圣诞树」', myCard.landingTitle === '我的圣诞树', myCard.landingTitle);
+  expect('已有树时入口副标题为「把链接发给朋友…」', /把链接发给朋友/.test(myCard.landingSub) && /在你的树上写祝福/.test(myCard.landingSub), myCard.landingSub);
+  await expectNoHorizontalScroll('入口「我的树」（390×844）');
+  await shot('qa-08-my-tree-mobile.png');
+
+  await evaluate(String.raw`document.getElementById('btn-open-my-tree').click(), true`);
+  await waitTreePage();
+  const treeBView = await pageSnapshot();
+  expect('打开自己的第二棵树：host-bar 可见', treeBView.hostBarHidden === false, treeBView.hostBarHidden);
+  expect('第二棵树标题含「阿橘的圣诞树」', /阿橘的圣诞树/.test(treeTitleOf(treeBView)), treeTitleOf(treeBView));
+  await expectNoHorizontalScroll('第二棵树（390×844）');
+  await shot('qa-09-treeB-owner-mobile.png');
+
+  const friendMy = await http('/api/my', { token: friendIdentity.token });
+  expect('朋友 GET /api/my 返回第二棵树', friendMy.status === 200 && friendMy.json?.tree?.id === treeBId, friendMy.json);
+
+  return { treeBId, friendIdentity, friendCid: friendIdentity.cid };
+}
+
+/* ------------------------------------------------------------------ *
+ * A3：两棵树隔离 + 点亮前可见性（API + DOM）
+ * ------------------------------------------------------------------ */
+
+async function phaseIsolation(treeAId, treeBId, owner, friend) {
+  phase('A3 · 两棵树数据隔离 + 点亮前可见性（API 原始 JSON + DOM）');
+
+  const crowd = [];
+  for (let i = 0; i < CROWD_WISHES.length; i += 1) {
+    const session = await apiSession(CROWD_CIDS[i]);
+    const created = await apiWish(treeAId, session.token, {
+      wish: CROWD_WISHES[i],
+      name: CROWD_NAMES[i],
+      shape: ['ball', 'star', 'bell', 'candy', 'snowflake'][i % 5],
+      color: ['gold', 'ice', 'pearl', 'rose', 'pine', 'crimson'][i % 6],
+    });
+    must(created.status === 201, `路人 ${CROWD_NAMES[i]} 在树 A 写祝福成功`, `${created.status} ${created.text.slice(0, 200)}`);
+    crowd.push({ cid: CROWD_CIDS[i], token: session.token, ornament: created.json.ornament });
+  }
+  for (let i = 0; i < TREE_B_WISHES.length; i += 1) {
+    const person = crowd[i];
+    const created = await apiWish(treeBId, person.token, {
+      wish: TREE_B_WISHES[i],
+      name: TREE_B_NAMES[i],
+      shape: ['star', 'bell'][i],
+      color: ['ice', 'rose'][i],
+    });
+    must(created.status === 201, `路人 ${TREE_B_NAMES[i]} 在树 B 写祝福成功`, `${created.status} ${created.text.slice(0, 200)}`);
+  }
+
+  const treeA = await apiTree(treeAId, owner.ownerIdentity.token);
+  const treeB = await apiTree(treeBId, friend.friendIdentity.token);
+  expect('树 A 总祝福数 = 7（朋友 1 + 路人 6）', treeA.json?.tree?.total === 7, treeA.json?.tree?.total);
+  expect('树 B 总祝福数 = 2（路人 2）', treeB.json?.tree?.total === 2, treeB.json?.tree?.total);
+  expect('树 A（树主视角）mine 为空（树主没写过）', Array.isArray(treeA.json?.mine) && treeA.json.mine.length === 0, treeA.json?.mine);
+  expect('树 B（朋友=树主视角）mine 为空', Array.isArray(treeB.json?.mine) && treeB.json.mine.length === 0, treeB.json?.mine);
+
+  const rawA = treeA.text;
+  const rawB = treeB.text;
+  expect('树 A 原始 JSON 不含树 B 的祝福文本', TREE_B_WISHES.every((wish) => !rawA.includes(wish)));
+  expect('树 B 原始 JSON 不含树 A 的祝福文本', CROWD_WISHES.every((wish) => !rawB.includes(wish)) && !rawB.includes(FRIEND_WISH));
+  expect(
+    '树 A 原始 JSON 不含任何他人 wish/name（点亮前）',
+    [...CROWD_WISHES, FRIEND_WISH].every((wish) => !rawA.includes(wish)) && [...CROWD_NAMES, FRIEND_NAME].every((name) => !rawA.includes(name))
   );
-  await sleep(400);
+  expect('树 A ornaments 不含 wish/name 字段', (treeA.json?.ornaments || []).every((o) => !('wish' in o) && !('name' in o)));
+  expect('树 B ornaments 不含 wish/name 字段', (treeB.json?.ornaments || []).every((o) => !('wish' in o) && !('name' in o)));
 
-  const wall = await evaluate(String.raw`(() => {
+  const friendViewA = await apiTree(treeAId, friend.friendIdentity.token);
+  expect('朋友在树 A 的 mine 只有自己 1 条', friendViewA.json?.mine?.length === 1 && friendViewA.json.mine[0].wish === FRIEND_WISH, friendViewA.json?.mine);
+
+  await setIdentity(friend.friendCid, friend.friendIdentity.token);
+  await gotoTree(treeAId);
+  await evaluate(String.raw`document.getElementById('btn-hang').click(), true`);
+  await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 10000, label: '朋友打开树 A 祝福墙' });
+  await waitForExpr(String.raw`document.querySelectorAll('#wall-grid .wish-card:not(.is-skeleton)').length >= 7`, { timeout: 15000, label: '树 A 祝福墙 7 张卡片' });
+  await sleep(400);
+  const friendWall = await evaluate(String.raw`(() => {
     const cards = Array.from(document.querySelectorAll('#wall-grid .wish-card'));
-    const locked = cards.filter((card) => card.classList.contains('is-locked'));
     const mine = cards.filter((card) => card.classList.contains('is-mine'));
-    const textOf = (node, sel) => { const n = node.querySelector(sel); return n ? (n.textContent || '').trim() : null; };
+    const locked = cards.filter((card) => card.classList.contains('is-locked'));
     return {
-      open: !document.getElementById('wall').hidden,
       count: cards.length,
-      lockedCount: locked.length,
       mineCount: mine.length,
-      lockedTexts: locked.map((card) => (card.textContent || '').replace(/\s+/g, ' ').trim()),
-      lockedWithAuthor: locked.filter((card) => card.querySelector('.wish-author')).length,
+      lockedCount: locked.length,
+      mineWish: mine[0] ? (mine[0].querySelector('.wish-text')?.textContent || '').trim() : '',
       gridText: document.getElementById('wall-grid').textContent || '',
       bodyText: document.body.innerText || '',
-      mineWish: mine[0] ? textOf(mine[0], '.wish-text') : null,
-      mineAuthor: mine[0] ? textOf(mine[0], '.wish-author') : null,
-      wallCount: (document.getElementById('wall-count').textContent || '').trim(),
-      wallTitle: (document.getElementById('wall-title').textContent || '').trim(),
-      wallKicker: (document.getElementById('wall-kicker').textContent || '').trim(),
-      lockLabels: locked.map((card) => (card.querySelector('.wish-lock')?.textContent || '').trim()),
+      wallCount: (document.getElementById('wall-count')?.textContent || '').trim(),
     };
   })()`);
+  expect('朋友墙：7 张卡片、1 张本人、6 张锁定', friendWall.count === 7 && friendWall.mineCount === 1 && friendWall.lockedCount === 6, friendWall);
+  expect('朋友墙：本人卡片可读（自己的祝福）', friendWall.mineWish === FRIEND_WISH, friendWall.mineWish);
+  expect('朋友墙：DOM 不出现他人的祝福文本', CROWD_WISHES.every((wish) => !friendWall.gridText.includes(wish)) && !friendWall.gridText.includes(OWNER_WISH), friendWall.gridText.slice(0, 200));
+  expect('朋友墙：DOM 不出现他人名字', CROWD_NAMES.every((name) => !friendWall.bodyText.includes(name)), friendWall.bodyText.slice(0, 200));
+  await expectNoHorizontalScroll('树 A 祝福墙（朋友视角 390×844）');
+  await shot('qa-10-wall-growing-mobile.png');
+  await evaluate(String.raw`document.getElementById('btn-wall-back').click(), true`);
+  await waitForExpr(String.raw`document.getElementById('wall').hidden`, { timeout: 8000, label: '关闭树 A 祝福墙' });
 
-  must(wall.open, '祝福墙已打开');
-  must(wall.count === totalGrowing, `卡片数 = total（${totalGrowing}）`, `${wall.count} != ${totalGrowing}`);
-  must(wall.mineCount === 1, '本人卡片恰好 1 张（.is-mine）', wall.mineCount);
-  must(wall.lockedCount === SEED_COUNT, `他人卡片全部锁定（${SEED_COUNT} 张 .is-locked）`, wall.lockedCount);
-  must(wall.mineWish === OWNER_WISH, '本人卡片文字可读且正确', wall.mineWish);
-  expect('本人卡片署名正确', wall.mineAuthor === OWNER_NAME, wall.mineAuthor);
-  expect('锁定卡片显示「??? 的祝福」', wall.lockedTexts.every((text) => text.includes('???')), wall.lockedTexts.slice(0, 3));
-  expect('锁定卡片不显示作者', wall.lockedWithAuthor === 0, wall.lockedWithAuthor);
-  expect('锁定卡片标注「点亮后可见」', wall.lockLabels.every((text) => /点亮后可见/.test(text)), wall.lockLabels.slice(0, 3));
-  expect('墙标题为「祝福都在这里」', wall.wallTitle === '祝福都在这里', wall.wallTitle);
-  expect(`墙计数为「${totalGrowing} 个祝福」`, wall.wallCount.includes(`${totalGrowing} 个祝福`), wall.wallCount);
-  expect('封存中的 kicker', /封存中的祝福/.test(wall.wallKicker), wall.wallKicker);
-
-  // 打开墙时顶栏要收起，否则会和墙头大标题叠字
+  await setIdentity(owner.ownerCid, owner.ownerIdentity.token);
+  await gotoTree(treeAId);
+  await evaluate(String.raw`document.getElementById('btn-wall').click(), true`);
+  await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 10000, label: '树主打开祝福墙' });
+  await waitForExpr(String.raw`document.querySelectorAll('#wall-grid .wish-card:not(.is-skeleton)').length >= 7`, { timeout: 15000, label: '树主祝福墙 7 张卡片' });
   await sleep(400);
-  const wallChrome = await evaluate(String.raw`(() => {
-    const topbar = document.querySelector('.topbar');
-    const wallNode = document.getElementById('wall');
-    const topbarStyle = topbar ? getComputedStyle(topbar) : null;
-    const wallStyle = getComputedStyle(wallNode);
-    return {
-      bodyWallOpen: document.body.classList.contains('is-wall-open'),
-      topbarOpacity: topbarStyle ? topbarStyle.opacity : null,
-      topbarPointer: topbarStyle ? topbarStyle.pointerEvents : null,
-      topbarRect: topbar ? topbar.getBoundingClientRect().height : null,
-      wallBackground: wallStyle.backgroundColor,
-      wallBgImage: (wallStyle.backgroundImage || '').slice(0, 60),
-    };
-  })()`);
-  expect('点亮前墙打开时 body.is-wall-open', wallChrome.bodyWallOpen, wallChrome);
-  expect(
-    '点亮前墙打开时顶栏收起（不叠字）',
-    wallChrome.topbarOpacity === '0' || wallChrome.topbarPointer === 'none',
-    wallChrome
-  );
-
-  const leakedWishInDom = SEED_WISHES.filter((wish) => wall.gridText.includes(wish));
-  const leakedNameInDom = SEED_NAMES.filter((name) => wall.bodyText.includes(name));
-  expect('墙 DOM 文本不出现任何他人 wish', leakedWishInDom.length === 0, leakedWishInDom);
-  expect('页面 DOM 文本不出现任何他人 name', leakedNameInDom.length === 0, leakedNameInDom);
-  await expectNoHorizontalScroll('点亮前祝福墙（390×844）');
-  await shot('qa-07-wall-growing-mobile.png');
-
-  phase('A7 · 点亮前 API（带本人 token）与页面一致');
-  const token = await evaluate(String.raw`localStorage.getItem('tree.token') || ''`);
-  must(token && token.length > 20, '页面已持有身份 token', token?.slice(0, 12));
-  const mineState = await http('/api/state', { token });
-  must(mineState.status === 200, 'GET /api/state（带 token）200', mineState.status);
-  const mine = mineState.json;
-  expect('mine 含本人祝福文字', Array.isArray(mine.mine) && mine.mine.length === 1 && mine.mine[0].wish === OWNER_WISH, mine.mine);
-  expect('mine 含本人署名', mine.mine?.[0]?.name === OWNER_NAME, mine.mine?.[0]?.name);
-  expect('带 token 时 ornaments 仍不含 wish/name', (mine.ornaments || []).every((o) => !('wish' in o) && !('name' in o)));
-  expect('wishes 仍为 null', mine.wishes === null, mine.wishes);
-  const mineRaw = mineState.text;
-  expect('原始 JSON 只在自己的 mine 里出现祝福一次', (mineRaw.split(OWNER_WISH).length - 1) === 1, mineRaw.split(OWNER_WISH).length - 1);
-  const leakedMineRaw = SEED_WISHES.filter((wish) => mineRaw.includes(wish));
-  expect('带 token 的原始 JSON 仍不含他人 wish', leakedMineRaw.length === 0, leakedMineRaw);
-  expect('带 token 时 total 正确', mine.total === totalGrowing, `${mine.total} != ${totalGrowing}`);
-
-  assertPhaseClean('点亮前 A1–A7（页面）');
-
-  phase('A8 · 管理页设置发起人名字（标题联动，重启不丢）');
-  const siteUpdate = await http(`/api/admin/site?key=${encodeURIComponent(ADMIN_KEY)}`, {
-    method: 'POST',
-    body: { hostName: OWNER_NAME },
-  });
-  must(siteUpdate.status === 200 && siteUpdate.json?.site?.hostName === OWNER_NAME, 'POST /api/admin/site 设置名字成功', siteUpdate.status);
-  expect('设置后 site.title =「小粉的圣诞树」', siteUpdate.json?.site?.title === `${OWNER_NAME}的圣诞树`, siteUpdate.json?.site);
-  const afterName = await http('/api/state');
-  expect('/api/state.site.hostName = 小粉', afterName.json?.site?.hostName === OWNER_NAME, afterName.json?.site);
-  expect('/api/state.site.title =「小粉的圣诞树」', afterName.json?.site?.title === `${OWNER_NAME}的圣诞树`, afterName.json?.site);
-  const adminHtml = await http(`/admin?key=${encodeURIComponent(ADMIN_KEY)}`);
-  expect(
-    '管理页有「这棵树是谁的」表单并回填名字',
-    adminHtml.status === 200 && adminHtml.text.includes('admin-host-name') && adminHtml.text.includes(`value="${OWNER_NAME}"`),
-    adminHtml.status
-  );
-
-  // 重新打开页面，验证标题 / 浏览器标签页标题 / 身份 token 都正确
-  await navigate(`${BASE}/`);
-  await waitForExpr(
-    String.raw`document.body.dataset.phase === 'growing' && (document.getElementById('brand-title').textContent || '').trim() === ${JSON.stringify(`${OWNER_NAME}的圣诞树`)}`,
-    { timeout: 25000, label: '重新打开后站点标题变为「小粉的圣诞树」' }
-  );
-  const titled = await evaluate(String.raw`(() => {
-    const clean = (text) => String(text || '').replace(/\s+/g, ' ').trim();
-    return {
-      brand: clean(document.getElementById('brand-title').textContent),
-      docTitle: document.title,
-      heroTitle: clean(document.getElementById('hero-title').textContent),
-      hang: clean(document.getElementById('btn-hang').textContent),
-      wallHidden: Boolean(document.getElementById('btn-wall').hidden),
-      noteHidden: Boolean(document.getElementById('hero-note')?.hidden),
-      token: localStorage.getItem('tree.token') || '',
-      phase: document.body.dataset.phase || '',
-    };
-  })()`);
-  expect('点亮前站点标题联动为「小粉的圣诞树」', titled.brand === `${OWNER_NAME}的圣诞树`, titled.brand);
-  expect('浏览器标题联动为「小粉的圣诞树 · 把祝福挂上树」', titled.docTitle === `${OWNER_NAME}的圣诞树 · 把祝福挂上树`, titled.docTitle);
-  expect('重新加载后阶段仍为 growing', titled.phase === 'growing', titled.phase);
-  expect('重新加载后身份 token 保留', titled.token === token, titled.token?.slice(0, 10));
-  // 「已挂 1 条 → 看树」状态：首屏标题「祝福挂好了」、主 CTA「看看这棵树」、注脚隐藏（qa-12 截图覆盖）
-  expect('已挂 1 条时首屏标题为「祝福挂好了」', titled.heroTitle === '祝福挂好了', titled.heroTitle);
-  expect('已挂 1 条时主 CTA 为「看看这棵树」', titled.hang === '看看这棵树', titled.hang);
-  expect('已挂 1 条时第二个「看看这棵树」按钮隐藏', titled.wallHidden === true, titled.wallHidden);
-  expect('已挂 1 条时重复注脚隐藏', titled.noteHidden === true, titled.noteHidden);
-  await expectNoHorizontalScroll('改名后的首屏（390×844）');
-  await shot('qa-12-title-mobile.png');
-
-  assertPhaseClean('点亮前 A8（页面）');
-
-  return { token, totalGrowing, expectedNo };
-}
-
-/* ================================================================== *
- * 阶段 B：点亮后（lit）
- * ================================================================== */
-
-async function restartToLit() {
-  phase('B0 · 用 LIGHT_AT=过去 重启服务（同一份数据）');
-  await stopServer();
-  const health = await startServer({ START_AT: LIT_START_AT, LIGHT_AT: LIT_LIGHT_AT }, 'lit');
-  must(health.phase === 'lit', '重启后 /api/health phase = lit', health.phase);
-  must(health.total === SEED_COUNT + 1, '重启后数据不丢（16 条祝福）', health.total);
-  return health;
-}
-
-async function phaseLitApi(expectedNo, ownerToken) {
-  phase('B1 · 点亮后 API 断言（wishes 全量、写祝福 409 LOCKED）');
-  const anonymous = await http('/api/state');
-  must(anonymous.status === 200 && anonymous.json, 'GET /api/state 匿名可用（200）', anonymous.status);
-  const state = anonymous.json;
-  expect('phase = lit', state.phase === 'lit', state.phase);
-  expect('growth = 1', state.growth === 1, state.growth);
-  expect('wishes 为全量数组', Array.isArray(state.wishes) && state.wishes.length === SEED_COUNT + 1, state.wishes?.length);
-  expect('ornaments 与 wishes 数量一致', Array.isArray(state.ornaments) && state.ornaments.length === state.wishes?.length, state.ornaments?.length);
-  expect('每条 wishes 都含 wish 文本', (state.wishes || []).every((item) => typeof item.wish === 'string' && item.wish.length > 0));
-  const missing = SEED_WISHES.filter((wish) => !anonymous.text.includes(wish));
-  expect('原始 JSON 含全部预热祝福', missing.length === 0, missing);
-  expect('点亮后匿名 mine = []', Array.isArray(state.mine) && state.mine.length === 0, state.mine);
-  expect('点亮后 ornaments 也带上全文（与 wishes 一致）', (state.ornaments || []).every((item) => typeof item.wish === 'string'));
-  expect('重启后 site.hostName 持久化为「小粉」', state.site?.hostName === OWNER_NAME, state.site);
-  expect('重启后 site.title =「小粉的圣诞树」', state.site?.title === `${OWNER_NAME}的圣诞树`, state.site);
-
-  // 点亮后写祝福必须 409 LOCKED（用页面身份）
-  const witnessSession = await http('/api/session', { method: 'POST', body: {} });
-  must(witnessSession.status === 200, '点亮后可创建身份（用于写/见证断言）', witnessSession.status);
-  const token = witnessSession.json.token;
-  const forbidden = await http('/api/wish', {
-    method: 'POST',
-    token,
-    body: { wish: '点亮之后不该还能挂祝福', shape: 'ball', color: 'gold' },
-  });
-  expect('点亮后 POST /api/wish → 409', forbidden.status === 409, forbidden.status);
-  expect('409 的 error.code = LOCKED', forbidden.json?.error?.code === 'LOCKED', forbidden.json);
-
-  // 管理页能读到全部文字
-  const admin = await http(`/admin?key=${encodeURIComponent(ADMIN_KEY)}`);
-  expect('GET /admin?key= 200', admin.status === 200, admin.status);
-  expect('管理页含预热祝福全文', admin.text.includes(SEED_WISHES[0]) && admin.text.includes(OWNER_WISH));
-  const adminJson = await http(`/api/admin/wishes?key=${encodeURIComponent(ADMIN_KEY)}`);
-  expect('GET /api/admin/wishes 200 且 total 正确', adminJson.status === 200 && adminJson.json?.total === SEED_COUNT + 1, adminJson.json?.total);
-  const ownerState = await http('/api/state', { token: ownerToken });
-  expect('重启后本人 token 仍有效，mine 含本人祝福', ownerState.status === 200 && ownerState.json?.mine?.[0]?.wish === OWNER_WISH, ownerState.json?.mine);
-  expect('点亮后 mine 仍只返回自己的祝福', Array.isArray(ownerState.json?.mine) && ownerState.json.mine.length === 1, ownerState.json?.mine?.length);
-  return { expectedNo };
-}
-
-async function phaseLitBrowser(seedRecords, ownerToken) {
-  phase('B2 · 点亮后打开页面：缩短版揭幕 → 自动开墙');
-  await installTimelineProbe();
-  await navigate(`${BASE}/`);
-  const reduceMotion = await evaluate(String.raw`window.matchMedia('(prefers-reduced-motion: reduce)').matches`);
-  await waitForExpr(String.raw`!document.getElementById('reveal').hidden`, {
-    timeout: 25000,
-    interval: 60,
-    label: '揭幕层出现（#reveal 可见）',
-  });
-  const reveal = await evaluate(String.raw`(() => {
-    const r = document.getElementById('reveal');
-    return {
-      open: !r.hidden,
-      title: (document.getElementById('reveal-title').textContent || '').trim(),
-      sub: (document.getElementById('reveal-sub').textContent || '').trim(),
-      date: (document.querySelector('#reveal .reveal-date')?.textContent || '').trim(),
-      bodyRevealing: document.body.classList.contains('is-revealing'),
-      bodyLit: document.body.classList.contains('is-lit'),
-      skipVisible: !document.getElementById('btn-skip-reveal').hidden,
-    };
-  })()`);
-  must(reveal.open, '揭幕层已显示');
-  expect('揭幕标题 = 点亮', reveal.title === '点亮', reveal.title);
-  expect('首次进入点亮页显示缩短版文案「所有的祝福，一起亮了」', reveal.sub.includes('所有的祝福，一起亮了'), reveal.sub);
-  expect('揭幕时 body.is-revealing', reveal.bodyRevealing);
-  expect('揭幕时还没切到 is-lit（动画进行中）', !reveal.bodyLit);
-  expect('有跳过按钮', reveal.skipVisible);
-  expect('揭幕时祝福墙还没打开', await evaluate(String.raw`document.getElementById('wall').hidden`));
-
-  // 揭幕时长由「导航前注入的时间线探针」测量（见 installTimelineProbe）：
-  // elapsed = #wall 首次可见 − #reveal 首次可见，与 CDP evaluate / 截图耗时无关。
-  await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 20000, label: '揭幕后自动打开祝福墙（无人工点击）' });
-  // 等探针把「开墙」时刻落进时间线（MutationObserver 在下一微任务记录，这里给 2s 余量防主线程忙）
-  await waitForExpr(String.raw`Boolean(window.__qaTimeline) && window.__qaTimeline.wallAt !== null`, {
-    timeout: 2500,
-    interval: 50,
-    label: '时间线探针记录到开墙时刻',
-  }).catch(() => {});
-  const revealRecord = await evaluate(String.raw`(() => {
-    const data = window.__qaTimeline || {};
-    const before = (data.visibility || []).filter((item) => data.revealAt !== null && item.at <= (data.wallAt || Infinity));
-    return {
-      elapsed: data.wallAt === null || data.wallAt === undefined || data.revealAt === null ? null : data.wallAt - data.revealAt,
-      revealAt: data.revealAt === null ? null : data.revealAt,
-      wallAt: data.wallAt === null ? null : data.wallAt,
-      bodyAtReveal: data.bodyAtReveal || '',
-      bodyAtWall: data.bodyAtWall || '',
-      hiddenSeen: Boolean(data.hiddenSeen),
-      hiddenDuring: before.filter((item) => item.state === 'hidden').length,
-      visibilityState: document.visibilityState,
-      witnessSeen: data.witnessAt !== null && data.witnessAt !== undefined,
-      witnessText: data.witnessText || '',
-    };
-  })()`);
-  expect('揭幕时间线可测量（#reveal / #wall 首见时刻）', Number.isFinite(revealRecord.elapsed), revealRecord);
-  const minMs = reduceMotion ? 800 : 1800;
-  // 非初始揭幕是 9s 动画 + 1.5s 停留 + 0.7s 淡出（≈11s）；首屏点亮走的是缩短版（3s），必须 < 8s
-  expect(
-    `揭幕为缩短版并自动开墙（${Math.round(revealRecord.elapsed)}ms，reducedMotion=${reduceMotion}）`,
-    Number.isFinite(revealRecord.elapsed) && revealRecord.elapsed < 8000 && revealRecord.elapsed >= minMs,
-    `${revealRecord.elapsed}ms（范围 ${minMs}..8000ms，reducedMotion=${reduceMotion}）`
-  );
-  expect('揭幕期间 body.is-revealing、开墙时 body.is-lit', /is-revealing/.test(revealRecord.bodyAtReveal) && /is-lit/.test(revealRecord.bodyAtWall), revealRecord);
-  expect('揭幕期间页面未被判为后台（无 hidden 节流）', !revealRecord.hiddenSeen && revealRecord.hiddenDuring === 0 && revealRecord.visibilityState === 'visible', {
-    hiddenSeen: revealRecord.hiddenSeen,
-    hiddenDuring: revealRecord.hiddenDuring,
-    visibilityState: revealRecord.visibilityState,
-  });
-  expect(
-    '揭幕显示见证序号（你是第 1 个看到它亮起来的人）',
-    revealRecord.witnessSeen && /你是第\s*1\s*个看到它亮起来的人/.test(revealRecord.witnessText),
-    revealRecord
-  );
-  await waitForExpr(String.raw`document.getElementById('reveal').hidden`, { timeout: 6000, label: '揭幕层收起' });
-  expect('揭幕后 body.is-lit', await evaluate(String.raw`document.body.classList.contains('is-lit')`));
-  assertPhaseClean('揭幕 B2（页面）');
-
-  // B2b：再打开一次，专门截「揭幕中」的干净画面（截图耗时不影响上面的时长断言）
-  phase('B2b · 揭幕截图（重新打开页面）');
-  await navigate(`${BASE}/`);
-  await waitForExpr(String.raw`!document.getElementById('reveal').hidden`, {
-    timeout: 25000,
-    interval: 60,
-    label: '第二次揭幕层出现',
-  });
-  // 等 0.6s 的 hero 淡出过渡结束，揭幕层才是干净的画面
-  await sleep(700);
-  await shot('qa-08-reveal-mobile.png');
-  await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 25000, label: '第二次揭幕自动开墙' });
-  assertPhaseClean('揭幕截图 B2b（页面）');
-
-  phase('B3 · 点亮后祝福墙：全量可读 + 与树联动');
-  const totalLit = SEED_COUNT + 1;
-  await waitForExpr(
-    String.raw`document.querySelectorAll('#wall-grid .wish-card:not(.is-skeleton)').length >= ${totalLit}`,
-    { timeout: 15000, label: `点亮后祝福墙渲染 ${totalLit} 张卡片` }
-  );
-  await sleep(500);
-
-  const wall = await evaluate(String.raw`(() => {
+  const ownerWall = await evaluate(String.raw`(() => {
     const cards = Array.from(document.querySelectorAll('#wall-grid .wish-card'));
-    const textOf = (node, sel) => { const n = node.querySelector(sel); return n ? (n.textContent || '').trim() : null; };
-    const byId = {};
-    for (const card of cards) {
-      byId[card.dataset.id] = { text: textOf(card, '.wish-text'), author: textOf(card, '.wish-author'), cls: card.className };
-    }
     return {
-      open: !document.getElementById('wall').hidden,
       count: cards.length,
       lockedCount: cards.filter((card) => card.classList.contains('is-locked')).length,
-      mineCount: cards.filter((card) => card.classList.contains('is-mine')).length,
-      clickableCount: cards.filter((card) => card.classList.contains('is-clickable')).length,
-      emptyTexts: cards.filter((card) => !textOf(card, '.wish-text')).length,
-      gridText: document.getElementById('wall-grid').textContent || '',
       bodyText: document.body.innerText || '',
-      byId,
-      wallCount: (document.getElementById('wall-count').textContent || '').trim(),
-      wallTitle: (document.getElementById('wall-title').textContent || '').trim(),
-      wallSub: (document.getElementById('wall-sub').textContent || '').trim(),
-      wallFoot: (document.getElementById('wall-foot').textContent || '').trim(),
+      gridText: document.getElementById('wall-grid').textContent || '',
     };
   })()`);
-
-  must(wall.open, '点亮后祝福墙已打开');
-  must(wall.count === totalLit, `点亮后卡片数 = ${totalLit}`, `${wall.count} != ${totalLit}`);
-  must(wall.lockedCount === 0, '点亮后没有锁定卡片（.is-locked = 0）', wall.lockedCount);
-  expect('点亮后全部卡片可点击（联动树）', wall.clickableCount === totalLit, wall.clickableCount);
-  expect('点亮后每张卡片都有祝福文字', wall.emptyTexts === 0, wall.emptyTexts);
-  expect('墙标题为「所有的祝福都亮了」', wall.wallTitle === '所有的祝福都亮了', wall.wallTitle);
-  expect(`墙计数为「${totalLit} 个祝福 · 全部打开」`, wall.wallCount.includes(`${totalLit} 个祝福`) && wall.wallCount.includes('全部打开'), wall.wallCount);
-  expect('点亮后底部文案「平安夜快乐」', /平安夜快乐/.test(wall.wallFoot), wall.wallFoot);
-
-  const missingLit = SEED_WISHES.filter((wish) => !wall.gridText.includes(wish));
-  expect('点亮后 DOM 含全部预热祝福全文', missingLit.length === 0, missingLit);
-
-  // 每条预热祝福都能按 id 找到卡片，且名字/文字对应
-  const seedMismatch = [];
-  for (let i = 0; i < seedRecords.length; i += 1) {
-    const record = seedRecords[i];
-    const card = wall.byId[record.id];
-    if (!card) {
-      seedMismatch.push(`缺卡片 ${record.id}`);
-      continue;
-    }
-    if (card.text !== SEED_WISHES[i]) seedMismatch.push(`祝福不符 ${record.id}`);
-    if (!card.author || !card.author.includes(SEED_NAMES[i])) seedMismatch.push(`署名不符 ${record.id}: ${card.author}`);
-  }
-  expect('每条预热祝福都出现在正确卡片上（文字 + 署名）', seedMismatch.length === 0, seedMismatch.slice(0, 5));
-  const litMine = Object.values(wall.byId).find((card) => card.cls.includes('is-mine'));
-  expect('本人卡片点亮后仍可读', litMine && litMine.text === OWNER_WISH, litMine);
-  expect('点亮后可见全部署名（页面出现种子署名）', SEED_NAMES.slice(0, 3).every((name) => wall.bodyText.includes(name)), wall.bodyText.slice(0, 200));
-
-  // 点亮态 hero：不再出现「再挂一个祝福」，主按钮改为「看看所有人的祝福」，标题带发起人名字
-  const heroLit = await evaluate(String.raw`(() => {
-    const g = (id) => document.getElementById(id);
-    const clean = (text) => String(text || '').replace(/\s+/g, ' ').trim();
-    return {
-      hang: clean(g('btn-hang').textContent),
-      hangDisabled: Boolean(g('btn-hang').disabled),
-      wallHidden: Boolean(g('btn-wall').hidden),
-      heroTitle: clean(g('hero-title').textContent),
-      heroSub: clean(g('hero-sub').textContent),
-      eyebrow: clean(g('hero-eyebrow').textContent),
-      note: clean(g('hero-note').textContent),
-      noteHidden: Boolean(g('hero-note').hidden),
-      statsHidden: Boolean(g('hero-stats').hidden),
-      brand: clean(g('brand-title').textContent),
-      docTitle: document.title,
-      totalLabel: clean(g('stat-total').parentElement.querySelector('.stat-label')?.textContent),
-      growthLabel: clean(g('stat-growth').parentElement.querySelector('.stat-label')?.textContent),
-    };
-  })()`);
-  expect('点亮态主 CTA 为「看看所有人的祝福」', heroLit.hang === '看看所有人的祝福', heroLit.hang);
-  expect('点亮态 hero 不出现「再挂一个祝福」', !/再挂/.test(heroLit.hang) && !/再挂/.test(heroLit.heroTitle), heroLit);
-  expect('点亮态隐藏第二个「看看这棵树」按钮', heroLit.wallHidden === true, heroLit.wallHidden);
-  expect('点亮态 hero 标题为「祝福都亮了」', heroLit.heroTitle === '祝福都亮了', heroLit.heroTitle);
-  expect('点亮态站点标题为「小粉的圣诞树」', heroLit.brand === `${OWNER_NAME}的圣诞树`, heroLit.brand);
-  expect('点亮态浏览器标题为「小粉的圣诞树 · 把祝福挂上树」', heroLit.docTitle === `${OWNER_NAME}的圣诞树 · 把祝福挂上树`, heroLit.docTitle);
-  expect('点亮态 eyebrow 为「日期 · 已点亮」', /已点亮$/.test(heroLit.eyebrow), heroLit.eyebrow);
-  expect('点亮态副标题只留一句「N 个祝福，一起亮着。」', /^\d+ 个祝福，一起亮着。$/.test(heroLit.heroSub), heroLit.heroSub);
-  expect('点亮态隐藏统计块（不再重复 40/100%）', heroLit.statsHidden === true, heroLit.statsHidden);
-  expect('点亮态隐藏注脚（不显示发起人/见证序号）', heroLit.noteHidden === true, heroLit.noteHidden);
-
-  await expectNoHorizontalScroll('点亮后祝福墙（390×844）');
-  await shot('qa-09-wall-lit-mobile.png');
-
-  // 点亮见证 API：页面 cid 已是最早的见证者，POST /api/witness 应返回 ordinal = 1
-  const witness = await http('/api/witness', { method: 'POST', token: ownerToken });
-  expect('点亮后 POST /api/witness → 200', witness.status === 200, witness.status);
-  expect('页面本人的见证序号为 1（按 cid 去重）', Number(witness.json?.ordinal) === 1, witness.json);
-  expect('witnessed 计数 ≥ 1', Number(witness.json?.witnessed) >= 1, witness.json);
-
-  /* ---------------- 树上挂饰点击 → 打开墙 + 卡片联动的真实路径 ---------------- */
-  assertPhaseClean('点亮后 B3（页面）');
-  phase('B4 · 树上挂饰点击联动（真实 canvas 点击）');
-  await evaluate(String.raw`document.getElementById('btn-wall-back').click(), true`);
-  await waitForExpr(String.raw`document.getElementById('wall').hidden`, { timeout: 8000, label: '祝福墙关闭，回到树' });
-  await sleep(300);
-
-  // 在页面里用同尺寸离屏 canvas 复算槽位屏幕坐标（确定性槽位 → 与真实场景一致）
-  const target = await evaluate(String.raw`(async () => {
-    const canvas = document.getElementById('tree-canvas');
-    const rect = canvas.getBoundingClientRect();
-    const state = await (await fetch('/api/state', { cache: 'no-store' })).json();
-    const list = Array.isArray(state.wishes) && state.wishes.length ? state.wishes : state.ornaments || [];
-    if (!list.length) return { ok: false, reason: '没有挂饰' };
-    // 选最后一条祝福：点击后墙会滚到靠底部的卡片，截图能和「点亮后墙顶部」区分开
-    const item = list[list.length - 1];
-    const { TreeScene } = await import('/js/tree.js');
-    const probe = document.createElement('canvas');
-    probe.style.cssText = 'position:fixed;left:-10000px;top:0;width:' + rect.width + 'px;height:' + rect.height + 'px;pointer-events:none;';
-    document.body.appendChild(probe);
-    let point = null;
-    let error = null;
-    try {
-      const scene = new TreeScene(probe, { mode: 'lit', reducedMotion: true });
-      point = scene.getSlotPoint(Number(item.slot) || 0);
-      scene.destroy();
-    } catch (err) {
-      error = String((err && err.message) || err);
-    }
-    probe.remove();
-    return { ok: Boolean(point), rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height }, point, id: item.id, slot: item.slot, text: item.wish || '', error };
-  })()`);
-  must(target.ok && target.point, '可计算树挂饰的屏幕坐标（getSlotPoint）', target);
-  expect('挂饰坐标落在视口内', target.point.x >= 0 && target.point.x <= 390 && target.point.y >= 0 && target.point.y <= 844, target.point);
-
-  // 装一个 MutationObserver，记录墙卡片是否被加上 .is-flash（抓「点击树上挂饰 → 高亮对应卡片」）
-  await evaluate(String.raw`(() => {
-    window.__qaFlash = { seen: false, id: null };
-    const grid = document.getElementById('wall-grid');
-    if (window.__qaFlashObserver) window.__qaFlashObserver.disconnect();
-    window.__qaFlashObserver = new MutationObserver((mutations) => {
-      for (const mutation of mutations) {
-        const node = mutation.target;
-        if (!node || !node.classList) continue;
-        if (node.classList.contains('is-flash')) {
-          window.__qaFlash.seen = true;
-          window.__qaFlash.id = node.dataset ? node.dataset.id || null : null;
-        }
-      }
-    });
-    window.__qaFlashObserver.observe(grid, { subtree: true, attributes: true, attributeFilter: ['class'] });
-    return true;
-  })()`);
-
-  const clickX = target.point.x + (target.rect.left || 0);
-  const clickY = target.point.y + (target.rect.top || 0);
-  await evaluate(String.raw`(() => {
-    const canvas = document.getElementById('tree-canvas');
-    const event = new MouseEvent('click', {
-      bubbles: true,
-      cancelable: true,
-      view: window,
-      clientX: ${Number(clickX)},
-      clientY: ${Number(clickY)},
-    });
-    canvas.dispatchEvent(event);
-    return true;
-  })()`);
-
-  // 点击后：墙自动打开 → 卡片渲染 → .is-flash 高亮（分块渲染 + refreshState 重绘，给足余量）
-  must(
-    await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 10000, label: '点击树上挂饰后祝福墙打开' }).then(() => true).catch(() => false),
-    '点击树上挂饰后祝福墙自动打开'
-  );
-  let linkage = null;
-  const linkageDeadline = Date.now() + 8000;
-  while (Date.now() < linkageDeadline) {
-    linkage = await evaluate(String.raw`(() => ({
-      flash: window.__qaFlash || { seen: false, id: null },
-      wallOpen: !document.getElementById('wall').hidden,
-      cardExists: Boolean(document.querySelector('.wish-card[data-id="${target.id}"]')),
-      cardText: (document.querySelector('.wish-card[data-id="${target.id}"] .wish-text') || {}).textContent || null,
-      cardCount: document.querySelectorAll('#wall-grid .wish-card').length,
-    }))()`);
-    if (linkage.cardExists && linkage.flash.seen) break;
-    await sleep(250);
-  }
-  expect('点击树上挂饰后对应卡片高亮（.is-flash）', linkage.flash.seen && linkage.flash.id === target.id, linkage);
+  expect('树主墙：7 张全部锁定（树主也看不到别人的）', ownerWall.count === 7 && ownerWall.lockedCount === 7, ownerWall);
   expect(
-    '联动卡片存在且文字正确',
-    linkage.cardExists && linkage.cardText === target.text,
-    { exists: linkage.cardExists, text: linkage.cardText, count: linkage.cardCount, expected: target.text }
+    '树主墙：DOM 不出现他人祝福/名字',
+    [...CROWD_WISHES, FRIEND_WISH].every((wish) => !ownerWall.gridText.includes(wish)) && [...CROWD_NAMES, FRIEND_NAME].every((name) => !ownerWall.bodyText.includes(name))
   );
-  // 等墙的入场过渡结束再截图（.is-flash 会保持 2.2s）
-  await sleep(900);
-  await expectNoHorizontalScroll('树点击联动后的祝福墙（390×844）');
-  await shot('qa-10-tree-click-mobile.png');
-  await sleep(1200);
+  await evaluate(String.raw`document.getElementById('btn-wall-back').click(), true`);
+  await waitForExpr(String.raw`document.getElementById('wall').hidden`, { timeout: 8000, label: '关闭树主祝福墙' });
 
-  // 墙卡片点击（反向联动）不应报错
-  await evaluate(String.raw`(() => { const card = document.querySelector('.wish-card[data-id="${target.id}"]'); if (card) card.click(); return true; })()`);
+  return { crowd };
+}
+
+/* ------------------------------------------------------------------ *
+ * A4：树主改名 + 管理页（多树 / 删除）
+ * ------------------------------------------------------------------ */
+
+async function phaseRenameAndAdmin(treeAId, treeBId, owner, friend, crowd) {
+  phase('A4 · 树主改名 + 管理页（多树列表 / 删除）');
+
+  const renamed = await http(`/api/tree/${treeAId}`, {
+    method: 'PATCH',
+    token: owner.ownerIdentity.token,
+    body: { hostName: RENAMED_NAME },
+  });
+  expect('树主 PATCH /api/tree/:id 改名 → 200', renamed.status === 200, renamed.status);
+  expect('改名后 tree.title =「小粉改名的圣诞树」', renamed.json?.tree?.title === `${RENAMED_NAME}的圣诞树`, renamed.json?.tree);
+  const afterRename = await apiTree(treeAId, owner.ownerIdentity.token);
+  expect('GET 树 A 标题同步为新名字', afterRename.json?.tree?.title === `${RENAMED_NAME}的圣诞树`, afterRename.json?.tree?.title);
+
+  const friendRename = await http(`/api/tree/${treeAId}`, {
+    method: 'PATCH',
+    token: friend.friendIdentity.token,
+    body: { hostName: '不是树主' },
+  });
+  expect('非树主改名被拒（403/404）', [403, 404].includes(friendRename.status), friendRename.status);
+
+  await setIdentity(owner.ownerCid, owner.ownerIdentity.token);
+  await gotoTree(treeAId);
+  const renamedView = await pageSnapshot();
+  expect('树主页面标题联动为「小粉改名的圣诞树」', /小粉改名的圣诞树/.test(treeTitleOf(renamedView)), treeTitleOf(renamedView));
+
+  const admin = await http(`/admin?key=${encodeURIComponent(ADMIN_KEY)}`);
+  expect('GET /admin?key= 200', admin.status === 200, admin.status);
+  expect('管理页列出两棵树的 id', admin.text.includes(treeAId) && admin.text.includes(treeBId));
+  expect('管理页含树 A 的新标题', admin.text.includes(`${RENAMED_NAME}的圣诞树`));
+  expect('管理页点亮前也能看到路人祝福全文', CROWD_WISHES.slice(0, 3).every((wish) => admin.text.includes(wish)));
+  expect('管理页含树 B 的祝福全文', TREE_B_WISHES.every((wish) => admin.text.includes(wish)));
+
+  const victim = crowd[2].ornament;
+  const removed = await http(`/api/admin/tree/${treeAId}/wish/${encodeURIComponent(victim.id)}?key=${encodeURIComponent(ADMIN_KEY)}`, { method: 'DELETE' });
+  expect('管理页删除单条祝福 → 200', removed.status === 200, removed.status);
+  const afterDelete = await apiTree(treeAId, owner.ownerIdentity.token);
+  expect('删除后树 A 总数 = 6', afterDelete.json?.tree?.total === 6, afterDelete.json?.tree?.total);
+  const adminAfter = await http(`/admin?key=${encodeURIComponent(ADMIN_KEY)}`);
+  expect('删除后管理页不再含该条祝福', !adminAfter.text.includes(CROWD_WISHES[2]));
+
+  // 删除整棵树：建一棵一次性树 → DELETE /api/admin/tree/:id → 404 + health.trees -1 + 管理页消失
+  const throwawaySession = await apiSession(undefined);
+  const throwaway = await apiCreateTree(throwawaySession.token, '一次性树');
+  must(throwaway.status === 201 && throwaway.json?.tree?.id, '创建一次性树用于删除测试', throwaway.status);
+  const throwawayId = throwaway.json.tree.id;
+  const healthBefore = await http('/api/health');
+  const treeDelete = await http(`/api/admin/tree/${throwawayId}?key=${encodeURIComponent(ADMIN_KEY)}`, { method: 'DELETE' });
+  expect('DELETE /api/admin/tree/:id → 200', treeDelete.status === 200, treeDelete.status);
+  const healthAfter = await http('/api/health');
+  expect(
+    '删除整棵树后 health.trees -1',
+    Number(healthBefore.json?.trees) - 1 === Number(healthAfter.json?.trees),
+    { before: healthBefore.json, after: healthAfter.json }
+  );
+  const treeGone = await http(`/api/tree/${throwawayId}`);
+  expect('删除后 /api/tree/<id> → 404 NOT_FOUND', treeGone.status === 404 && treeGone.json?.error?.code === 'NOT_FOUND', treeGone.status);
+  const adminAfterTreeDelete = await http(`/admin?key=${encodeURIComponent(ADMIN_KEY)}`);
+  expect('删除后管理页不再出现该树 id', !adminAfterTreeDelete.text.includes(throwawayId));
+
+  return { treeATotalAfterDelete: 6 };
+}
+
+/* ------------------------------------------------------------------ *
+ * A5：旧 v1 单树数据迁移 /t/legacy
+ * ------------------------------------------------------------------ */
+
+async function phaseLegacyMigration() {
+  phase('A5 · 旧 v1 单树数据迁移 /t/legacy');
+  await stopServer();
+  const now = Date.now();
+  const legacyState = {
+    version: 1,
+    nextSlot: LEGACY_OLD_WISHES.length,
+    ornaments: LEGACY_OLD_WISHES.map((wish, i) => ({
+      id: `o_legacy${i + 1}`,
+      slot: i,
+      shape: i % 2 ? 'star' : 'ball',
+      color: i % 2 ? 'ice' : 'gold',
+      wish,
+      name: '旧朋友',
+      at: now - 86400000 + i * 1000,
+      cid: `legacycid${i}${'0'.repeat(22)}`,
+    })),
+    witnesses: [],
+    site: { hostName: LEGACY_HOST, siteTitle: null },
+  };
+  writeFileSync(LEGACY_DATA_FILE, JSON.stringify(legacyState), 'utf8');
+
+  const env = { ...process.env, PORT: String(PORT), DATA_FILE: LEGACY_DATA_FILE, SECRET, ADMIN_KEY, NODE_ENV: 'test' };
+  serverProc = spawn(process.execPath, ['server.mjs'], { cwd: ROOT, env, stdio: 'ignore', windowsHide: true });
+  serverProc.on('error', (error) => console.error('[qa] legacy server spawn error:', error.message));
+  const health = await waitHealth();
+  expect('迁移后 /api/health trees=1', health.trees === 1, health);
+  expect('迁移后 /api/health wishes=2', health.wishes === 2, health);
+
+  const legacy = await http('/api/tree/legacy');
+  expect('GET /api/tree/legacy → 200', legacy.status === 200, legacy.status);
+  expect('legacy 树 total = 2', legacy.json?.tree?.total === 2, legacy.json?.tree?.total);
+  expect('legacy 树标题含旧 hostName「老张」', /老张/.test(legacy.json?.tree?.title || ''), legacy.json?.tree);
+  expect('点亮前 legacy 树 wishes=null、ornaments=2', legacy.json?.wishes === null && legacy.json?.ornaments?.length === 2, legacy.json);
+  expect('点亮前匿名响应不泄漏旧祝福全文', LEGACY_OLD_WISHES.every((wish) => !legacy.text.includes(wish)));
+
+  const legacyAdmin = await http(`/admin?key=${encodeURIComponent(ADMIN_KEY)}`);
+  expect('迁移后管理页能看到旧祝福全文（不丢数据）', LEGACY_OLD_WISHES.every((wish) => legacyAdmin.text.includes(wish)), legacyAdmin.status);
+
+  await setViewport(390, 844, 2, true);
+  await clearIdentity();
+  await gotoTree('legacy');
+  const legacyView = await pageSnapshot();
+  expect('页面 /t/legacy 可打开且标题含「老张」', /老张/.test(treeTitleOf(legacyView)), treeTitleOf(legacyView));
+  expect('legacy 树页总数 = 2', legacyView.total === '2', legacyView.total);
+  await evaluate(String.raw`document.getElementById('btn-wall').click(), true`);
+  await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 10000, label: 'legacy 祝福墙打开' });
+  await waitForExpr(String.raw`document.querySelectorAll('#wall-grid .wish-card').length >= 2`, { timeout: 10000, label: 'legacy 墙 2 张卡片' });
+  await sleep(400);
+  const legacyWall = await evaluate(String.raw`(() => ({
+    count: document.querySelectorAll('#wall-grid .wish-card').length,
+    locked: document.querySelectorAll('#wall-grid .wish-card.is-locked').length,
+    gridText: document.getElementById('wall-grid').textContent || '',
+  }))()`);
+  expect('legacy 墙：2 张卡片、全部锁定、不泄漏文字', legacyWall.count === 2 && legacyWall.locked === 2 && LEGACY_OLD_WISHES.every((wish) => !legacyWall.gridText.includes(wish)), legacyWall);
+  await expectNoHorizontalScroll('legacy 树（390×844）');
+  await shot('qa-11-legacy-mobile.png');
+
+  await stopServer();
+  try {
+    rmSync(LEGACY_DATA_FILE, { force: true });
+  } catch {
+    /* ignore */
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * 阶段 B：点亮后（主数据）
+ * ------------------------------------------------------------------ */
+
+async function phaseLit(treeAId, treeBId) {
+  phase('B0 · 用 LIGHT_AT=过去 重启主数据服务');
+  const health = await startServer({ LIGHT_AT: LIT_LIGHT_AT }, 'lit');
+  must(health.phase === 'lit', '重启后 phase = lit', health.phase);
+  expect('点亮后 trees = 2', health.trees === 2, health.trees);
+  expect('点亮后 wishes = 8（树 A 6 + 树 B 2）', health.wishes === 8, health.wishes);
+
+  phase('B1 · 点亮后 API：各树全量、写/种树/改名锁定、witness 去重');
+  const anonA = await http(`/api/tree/${treeAId}`);
+  expect('树 A 点亮后 wishes 全量（6 条）', Array.isArray(anonA.json?.wishes) && anonA.json.wishes.length === 6, anonA.json?.wishes?.length);
+  expect('树 A 点亮后 ornaments 与 wishes 一致', anonA.json?.ornaments?.length === 6, anonA.json?.ornaments?.length);
+  expect(
+    '树 A 点亮后匿名也能读到全部祝福文本',
+    [...CROWD_WISHES.filter((_, i) => i !== 2), FRIEND_WISH].every((wish) => anonA.text.includes(wish)),
+    anonA.text.slice(0, 200)
+  );
+  expect('树 A 点亮后不含树 B 的祝福文本', TREE_B_WISHES.every((wish) => !anonA.text.includes(wish)));
+
+  const anonB = await http(`/api/tree/${treeBId}`);
+  expect('树 B 点亮后 wishes 全量（2 条）', Array.isArray(anonB.json?.wishes) && anonB.json.wishes.length === 2, anonB.json?.wishes?.length);
+  expect('树 B 点亮后不含树 A 的祝福文本', [...CROWD_WISHES, FRIEND_WISH].every((wish) => !anonB.text.includes(wish)) && !anonB.text.includes(OWNER_WISH));
+
+  const session = await apiSession(undefined);
+  const lateWish = await apiWish(treeAId, session.token, { wish: '点亮后不该还能写', shape: 'ball', color: 'gold' });
+  expect('点亮后写祝福 → 409 LOCKED', lateWish.status === 409 && lateWish.json?.error?.code === 'LOCKED', lateWish);
+  const lateTree = await apiCreateTree(session.token, '点亮后种树');
+  expect('点亮后种树 → 409 LOCKED', lateTree.status === 409 && lateTree.json?.error?.code === 'LOCKED', lateTree.status);
+  const lateRename = await http(`/api/tree/${treeAId}`, { method: 'PATCH', token: session.token, body: { hostName: '点亮后改名' } });
+  expect('点亮后改名 → 409 LOCKED', lateRename.status === 409 && lateRename.json?.error?.code === 'LOCKED', lateRename.status);
+
+  const witnessSession = await apiSession(undefined);
+  const w1 = await http(`/api/tree/${treeAId}/witness`, { method: 'POST', token: witnessSession.token });
+  const w2 = await http(`/api/tree/${treeAId}/witness`, { method: 'POST', token: witnessSession.token });
+  expect('点亮后 witness → 200 且返回 ordinal', w1.status === 200 && Number(w1.json?.ordinal) >= 1, w1.json);
+  expect('同一 cid 再次 witness 去重（ordinal 不变）', w2.status === 200 && w2.json?.ordinal === w1.json?.ordinal, { first: w1.json, second: w2.json });
+
+  phase('B2 · 点亮后树 A 页面：缩短版揭幕 → 自动开墙 → 全量可读');
+  await installTimelineProbe();
+  await setViewport(390, 844, 2, true);
+  await clearIdentity();
+  await navigate(`${BASE}/t/${treeAId}`);
+  await waitForExpr(String.raw`!document.getElementById('reveal').hidden`, { timeout: 25000, interval: 60, label: '树 A 揭幕层出现' });
+  const reveal = await evaluate(String.raw`(() => ({
+    sub: (document.getElementById('reveal-sub')?.textContent || '').trim(),
+    title: (document.getElementById('reveal-title')?.textContent || '').trim(),
+    bodyRevealing: document.body.classList.contains('is-revealing'),
+  }))()`);
+  expect('揭幕标题为「点亮」', reveal.title === '点亮', reveal.title);
+  expect('首屏点亮显示「所有的祝福，一起亮了」', reveal.sub.includes('所有的祝福，一起亮了'), reveal.sub);
+  expect('揭幕时 body.is-revealing', reveal.bodyRevealing);
+  await shot('qa-12-reveal-mobile.png');
+  await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 20000, label: '揭幕后自动打开祝福墙' });
+  await waitForExpr(String.raw`Boolean(window.__qaTimeline) && window.__qaTimeline.wallAt !== null`, { timeout: 2500, interval: 50, label: '时间线记录开墙时刻' }).catch(() => {});
+  const timeline = await evaluate(String.raw`(() => {
+    const data = window.__qaTimeline || {};
+    return {
+      elapsed: data.wallAt === null || data.revealAt === null ? null : data.wallAt - data.revealAt,
+      hiddenSeen: Boolean(data.hiddenSeen),
+    };
+  })()`);
+  expect(
+    `揭幕为缩短版并自动开墙（${Math.round(timeline.elapsed)}ms）`,
+    Number.isFinite(timeline.elapsed) && timeline.elapsed < 8000 && timeline.elapsed >= 1800,
+    timeline
+  );
+  expect('揭幕期间无后台节流', timeline.hiddenSeen === false, timeline);
+  await waitForExpr(String.raw`document.querySelectorAll('#wall-grid .wish-card:not(.is-skeleton)').length >= 6`, { timeout: 15000, label: '点亮后树 A 墙 6 张卡片' });
+  await sleep(500);
+  const litWall = await evaluate(String.raw`(() => {
+    const cards = Array.from(document.querySelectorAll('#wall-grid .wish-card'));
+    return {
+      count: cards.length,
+      lockedCount: cards.filter((card) => card.classList.contains('is-locked')).length,
+      emptyTexts: cards.filter((card) => !(card.querySelector('.wish-text')?.textContent || '').trim()).length,
+      gridText: document.getElementById('wall-grid').textContent || '',
+      title: (document.getElementById('wall-title')?.textContent || '').trim(),
+      countText: (document.getElementById('wall-count')?.textContent || '').trim(),
+    };
+  })()`);
+  expect('点亮后树 A 墙：6 张卡片、无锁定、无空文本', litWall.count === 6 && litWall.lockedCount === 0 && litWall.emptyTexts === 0, litWall);
+  expect('点亮后墙标题「所有的祝福都亮了」', /所有的祝福都亮了/.test(litWall.title), litWall.title);
+  expect('点亮后墙计数「6 个祝福 · 全部打开」', /6\s*个祝福/.test(litWall.countText) && /全部打开/.test(litWall.countText), litWall.countText);
+  expect('点亮后墙含全部祝福文本（不含已删除那条）', [...CROWD_WISHES.filter((_, i) => i !== 2), FRIEND_WISH].every((wish) => litWall.gridText.includes(wish)));
+  await expectNoHorizontalScroll('树 A 点亮后（390×844）');
+  await shot('qa-13-wall-lit-mobile.png');
+
+  phase('B3 · 第二棵树点亮后：各自全量、数据隔离');
+  await clearIdentity();
+  await gotoTree(treeBId);
+  await waitForExpr(String.raw`!document.getElementById('reveal').hidden || !document.getElementById('wall').hidden`, { timeout: 25000, label: '树 B 点亮页加载' });
   await sleep(300);
-  expect('点击墙卡片不产生未捕获异常', pageErrors.slice(phaseErrorMark).every((error) => error.kind !== 'exception'), pageErrors.slice(phaseErrorMark));
+  if (await evaluate(String.raw`!document.getElementById('reveal').hidden`)) {
+    await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 20000, label: '树 B 揭幕后自动开墙' });
+  }
+  await waitForExpr(String.raw`document.querySelectorAll('#wall-grid .wish-card:not(.is-skeleton)').length >= 2`, { timeout: 15000, label: '树 B 墙 2 张卡片' });
+  await sleep(400);
+  const litB = await evaluate(String.raw`(() => {
+    const cards = Array.from(document.querySelectorAll('#wall-grid .wish-card'));
+    return {
+      count: cards.length,
+      gridText: document.getElementById('wall-grid').textContent || '',
+    };
+  })()`);
+  expect('树 B 点亮后 2 张卡片、全量可读', litB.count === 2 && TREE_B_WISHES.every((wish) => litB.gridText.includes(wish)), litB);
+  expect('树 B 不出现树 A 的祝福', [...CROWD_WISHES, FRIEND_WISH].every((wish) => !litB.gridText.includes(wish)));
+  await expectNoHorizontalScroll('树 B 点亮后（390×844）');
+  await shot('qa-14-treeB-lit-mobile.png');
 
-  assertPhaseClean('树点击联动 B4（页面）');
-  phase('B5 · 点亮后桌面首屏（1280×800）');
+  phase('B4 · 点亮后桌面 1280×800');
   await setViewport(1280, 800, 1, false);
   await sleep(900);
-  const litDesktop = await evaluate(String.raw`(() => ({
-    total: (document.getElementById('stat-total').textContent || '').trim(),
-    growth: (document.getElementById('stat-growth').textContent || '').trim(),
-    bodyLit: document.body.classList.contains('is-lit'),
-    headerPhase: (document.getElementById('topbar-phase').textContent || '').trim(),
-    wallOpen: !document.getElementById('wall').hidden,
-  }))()`);
-  expect('桌面端点亮态：总数正确', litDesktop.total === String(totalLit), litDesktop.total);
-  expect('桌面端点亮态：growth = 100%', litDesktop.growth === '100%', litDesktop.growth);
-  expect('桌面端点亮态：body.is-lit', litDesktop.bodyLit);
-  expect('桌面端顶栏显示已点亮', /已点亮/.test(litDesktop.headerPhase), litDesktop.headerPhase);
-  const desktopChrome = await evaluate(String.raw`(() => {
-    const clean = (text) => String(text || '').replace(/\s+/g, ' ').trim();
-    return {
-      hang: clean(document.getElementById('btn-hang').textContent),
-      brand: clean(document.getElementById('brand-title').textContent),
-      docTitle: document.title,
-      wallHidden: Boolean(document.getElementById('btn-wall').hidden),
-    };
-  })()`);
-  expect('桌面端点亮态主 CTA =「看看所有人的祝福」', desktopChrome.hang === '看看所有人的祝福', desktopChrome.hang);
-  expect('桌面端点亮态标题为「小粉的圣诞树」', desktopChrome.brand === `${OWNER_NAME}的圣诞树`, desktopChrome.brand);
-  expect('桌面端点亮态浏览器标题含发起人名字', desktopChrome.docTitle === `${OWNER_NAME}的圣诞树 · 把祝福挂上树`, desktopChrome.docTitle);
-  expect('桌面端点亮态隐藏「看看这棵树」按钮', desktopChrome.wallHidden === true, desktopChrome.wallHidden);
   await expectNoHorizontalScroll('点亮后（1280×800）');
-  await shot('qa-11-lit-desktop.png');
-
+  await shot('qa-15-lit-desktop.png');
   assertPhaseClean('点亮后（页面）');
-  return { totalLit };
+
+  phase('B5 · ALLOW_AFTER_LIGHT=1：点亮后只放开写祝福，种树仍锁定');
+  await stopServer();
+  const looseHealth = await startServer({ LIGHT_AT: LIT_LIGHT_AT, ALLOW_AFTER_LIGHT: '1' }, 'lit-loose');
+  must(looseHealth.phase === 'lit', 'ALLOW_AFTER_LIGHT=1 重启后 phase = lit', looseHealth.phase);
+  const looseSession = await apiSession(undefined);
+  const looseWish = await apiWish(treeAId, looseSession.token, {
+    wish: '点亮后放开的祝福（ALLOW_AFTER_LIGHT）',
+    shape: 'ball',
+    color: 'gold',
+  });
+  expect('ALLOW_AFTER_LIGHT=1 时点亮后写祝福 → 201', looseWish.status === 201, looseWish.status);
+  const looseCreate = await apiCreateTree(looseSession.token, '点亮后仍不能种树');
+  expect('ALLOW_AFTER_LIGHT=1 时点亮后种树仍 409 LOCKED', looseCreate.status === 409 && looseCreate.json?.error?.code === 'LOCKED', looseCreate.status);
+  const looseTree = await http(`/api/tree/${treeAId}`);
+  expect('ALLOW_AFTER_LIGHT=1 后树 A 总数 +1（6 → 7）', looseTree.json?.tree?.total === 7, looseTree.json?.tree?.total);
+  await stopServer();
 }
 
 /* ================================================================== *
- * 收尾 / 报告
+ * 报告
  * ================================================================== */
 
 function printReport() {
@@ -1408,15 +1249,9 @@ function printReport() {
   } else {
     console.log('✔ 全部通过');
   }
-  const errorKinds = new Map();
-  for (const error of pageErrors) {
-    const key = `${error.phase} / ${error.kind}`;
-    errorKinds.set(key, (errorKinds.get(key) || 0) + 1);
-  }
-  if (errorKinds.size) {
-    console.log('\n页面错误汇总：');
-    for (const [key, count] of errorKinds) console.log(` - ${key} × ${count}`);
-    for (const error of pageErrors.slice(0, 20)) console.log(`   [${error.phase}] ${error.kind}: ${error.text}`);
+  if (pageErrors.length) {
+    console.log('\n页面错误：');
+    for (const error of pageErrors.slice(0, 20)) console.log(` - [${error.phase}] ${error.kind}: ${error.text}`);
   }
   console.log('\n截图：');
   for (const name of screenshots) console.log(` - .qa/${name}`);
@@ -1425,22 +1260,11 @@ function printReport() {
   try {
     writeFileSync(
       join(OUT_DIR, 'qa-report.json'),
-      JSON.stringify(
-        {
-          finishedAt: new Date().toISOString(),
-          passed,
-          failed: failed.length,
-          checks,
-          pageErrors,
-          screenshots,
-        },
-        null,
-        2
-      )
+      JSON.stringify({ finishedAt: new Date().toISOString(), passed, failed: failed.length, checks, pageErrors, screenshots }, null, 2)
     );
     const phases = [...new Set(checks.map((check) => check.phase))];
     const md = [
-      '# 圣诞树 QA 报告（.qa/qa-report.md）',
+      '# 圣诞树（多树版）QA 报告（.qa/qa-report.md）',
       '',
       `- 生成时间：${new Date().toISOString()}`,
       `- 结果：**通过 ${passed} 项 / 失败 ${failed.length} 项**，截图 ${screenshots.length} 张`,
@@ -1451,83 +1275,62 @@ function printReport() {
       '',
       '## 失败项',
       '',
-      ...(failed.length
-        ? failed.map((item) => `- [${item.phase}] ${item.name}\n  - ${item.detail || '（无 detail）'}`)
-        : ['- 无']),
+      ...(failed.length ? failed.map((item) => `- [${item.phase}] ${item.name}\n  - ${item.detail || '（无 detail）'}`) : ['- 无']),
       '',
       '## 截图索引（.qa/）',
       '',
-      '| 文件 | 说明 |',
+      '| 文件 | 内容 |',
       '| --- | --- |',
-      '| qa-01-hero-mobile.png | 点亮前首屏 390×844（倒计时/总数/growth/CTA） |',
-      '| qa-02-hero-desktop.png | 点亮前首屏 1280×800 |',
-      '| qa-03-composer-mobile.png | composer 390×844（一屏、已选星星+冰蓝、已填祝福与署名） |',
-      '| qa-04-composer-desktop.png | composer 1280×800 |',
-      '| qa-05-result-mobile.png | 挂上动画后的 result 页（第 N 个祝福） |',
-      '| qa-06-share-card-mobile.png | 分享卡弹窗（1080×1440 canvas） |',
-      '| qa-07-wall-growing-mobile.png | 点亮前祝福墙（本人可读 / 他人锁定） |',
-      '| qa-08-reveal-mobile.png | 点亮揭幕（缩短版，文案「所有的祝福，一起亮了」） |',
-      '| qa-09-wall-lit-mobile.png | 点亮后祝福墙（全量可读） |',
-      '| qa-10-tree-click-mobile.png | 点击树上挂饰后自动开墙并高亮对应卡片 |',
-      '| qa-11-lit-desktop.png | 点亮后桌面 1280×800 |',
-      '| qa-12-title-mobile.png | `/admin` 设名字后的标题 + 「已挂 1 条 → 祝福/挂好了 + 看看这棵树」状态 |',
-      ...(screenshots.includes('qa-fail.png') ? ['| qa-fail.png | 执行中断时的现场截图 |'] : []),
+      ...screenshots.map((name) => `| ${name} | ${SHOT_DESCRIPTIONS[name] || ''} |`),
       '',
       '## 页面错误',
       '',
-      ...(pageErrors.length
-        ? pageErrors.slice(0, 30).map((error) => `- [${error.phase}] ${error.kind}: ${error.text}`)
-        : ['- 无']),
+      ...(pageErrors.length ? pageErrors.slice(0, 30).map((error) => `- [${error.phase}] ${error.kind}: ${error.text}`) : ['- 无']),
       '',
     ].join('\n');
     writeFileSync(join(OUT_DIR, 'qa-report.md'), md);
     console.log('详细结果：.qa/qa-report.json + .qa/qa-report.md');
   } catch (error) {
-    console.error('写 .qa/qa-report.json/.md 失败：', error.message);
+    console.error('写 QA 报告失败：', error.message);
   }
-
   return failed.length === 0;
 }
 
+/* ================================================================== *
+ * 主流程
+ * ================================================================== */
+
 async function main() {
-  console.log('「把祝福挂上树」端到端 QA');
+  console.log('「种一棵我的圣诞树」多树版端到端 QA');
   console.log(`  项目目录：${ROOT}`);
   console.log(`  临时服务器：${BASE}（DATA_FILE=.qa/qa-data.json）`);
-  console.log(`  截图目录：.qa/`);
-
   if (!existsSync(join(ROOT, 'server.mjs'))) throw new Error('找不到 server.mjs，请在仓库根目录运行');
   cleanQaData();
 
-  // CDP 端口上如果已经有别的服务，绝不 kill，直接报错让人确认
   try {
     const probe = await fetch(`${BASE}/api/health`, { cache: 'no-store' });
-    if (probe.ok) {
-      throw new Error(`端口 ${PORT} 上已有服务在跑（可能是别人/上次残留）。请先关掉它，或用 QA_PORT=8792 node scripts/qa.mjs 换端口。`);
-    }
+    if (probe.ok) throw new Error(`端口 ${PORT} 上已有服务在跑。请先关掉它，或用 QA_PORT=8792 node scripts/qa.mjs 换端口。`);
   } catch (error) {
     if (error instanceof Error && error.message.includes('已有服务在跑')) throw error;
   }
 
   await connectBrowser();
-
-  let seedRecords = [];
   try {
-    phase('A0 · 启动点亮前服务 + 数据预热');
     await startServer({}, 'growing');
-    seedRecords = await seedWishes();
-    must(seedRecords.length === SEED_COUNT, `预热 ${SEED_COUNT} 条祝福`, seedRecords.length);
-    await phaseGrowingApi(seedRecords);
+    await phaseApiBasics();
 
-    const growing = await phaseGrowingBrowser(seedRecords);
-    await restartToLit();
-    await phaseLitApi(growing.expectedNo, growing.token);
-    await phaseLitBrowser(seedRecords, growing.token);
+    const planted = await phasePlantTree();
+    const friend = await phaseFriendFlow(planted.treeAId);
+    const seeded = await phaseIsolation(planted.treeAId, friend.treeBId, planted, friend);
+    await phaseRenameAndAdmin(planted.treeAId, friend.treeBId, planted, friend, seeded.crowd);
+    await phaseLegacyMigration();
+    await phaseLit(planted.treeAId, friend.treeBId);
   } catch (error) {
     expect(`执行中断：${error.message.split('\n')[0]}`, false, error.message);
     try {
       await shot('qa-fail.png');
     } catch {
-      /* 失败时截图失败就算了 */
+      /* ignore */
     }
   } finally {
     try {
@@ -1546,7 +1349,6 @@ async function main() {
       cdp.close();
     }
   }
-
   const ok = printReport();
   process.exitCode = ok ? 0 : 1;
 }

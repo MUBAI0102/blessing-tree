@@ -49,12 +49,13 @@ async function main() {
   const address = server.address();
   const port = address && typeof address === 'object' ? address.port : config.port;
   const now = clock.now();
+  const counts = `${store.treeCount} 棵树 / ${store.wishCount} 条祝福`;
   const storage = store.describe();
   log(config.siteTitle);
-  log(`phase=${clock.phaseOf(now)} now=${new Date(now).toISOString()} lightAt=${new Date(config.lightAt).toISOString()} growth=${clock.growthOf(now)}`);
+  log(`phase=${clock.phaseOf(now)} now=${new Date(now).toISOString()} lightAt=${new Date(config.lightAt).toISOString()}（已有 ${counts}）`);
   log(storage.kind === 'file'
-    ? `data file: ${storage.file}（已有 ${store.size} 条祝福）`
-    : `storage: Upstash Redis（key=${storage.key}，已有 ${store.size} 条祝福）`);
+    ? `data file: ${storage.file}（已有 ${counts}）`
+    : `storage: Upstash Redis（key=${storage.key}，已有 ${counts}）`);
   log(`static dir: ${config.staticDir}`);
   log(config.adminKey ? 'admin: /admin?key=***（ADMIN_KEY 已配置）' : 'admin: 未启用（未配置 ADMIN_KEY）');
   log(`listening on http://127.0.0.1:${port}（绑定 ${config.bindHost}:${port}）`);

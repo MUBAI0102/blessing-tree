@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// 演示数据种子（契约 §9）：通过 HTTP API 造祝福，供视觉 QA / 截图使用。
-// 用法：node scripts/seed.mjs --base http://127.0.0.1:8787 --count 40
+// 演示数据种子 v2（多树）：通过公开 HTTP API 造「树 + 祝福」，供视觉 QA / 截图使用。
+// 用法：node scripts/seed.mjs --base http://127.0.0.1:8787 --trees 3 --wishes 6
 // 说明：
-// - 只走公开 API（/api/session + /api/wish），不直接改数据文件，不碰 production 逻辑；
-// - 每个 cid 只能挂 1 条祝福；脚本自动轮换 cid；
-// - 每个「伪 IP」最多 18 次写入（默认限流 20 次/小时），足够绕过本机限流而不改服务端配置；
-// - 提醒：数据会写进目标服务真实的数据文件，请对开发/QA 服务使用（建议单独 DATA_FILE）。
+// - 只走公开 API（/api/session + /api/tree + /api/tree/:id/wish），不直接改数据文件；
+// - 每棵树用一个新 cid 种（每人只能种 1 棵），祝福由另一批 cid 写，每个 cid 对每棵树只写 1 条；
+// - 写入时轮换 X-Forwarded-For 伪 IP，避免本机触发「每 IP 每小时 5 棵树 / 20 次写」限流；
+// - 数据会写进目标服务真实的数据文件，请对开发/QA 服务使用（建议单独 DATA_FILE）。
 import { parseArgs } from 'node:util';
 import { SHAPES, COLORS } from '../lib/config.mjs';
 
@@ -69,7 +69,6 @@ const NAME_POOL = [
 const SHAPE_LABELS = { ball: '圆球', star: '星星', bell: '铃铛', candy: '拐杖糖', snowflake: '雪花' };
 const COLOR_LABELS = { gold: '金', ice: '冰蓝', pearl: '珍珠白', rose: '玫瑰', pine: '松绿', crimson: '圣诞红' };
 
-/** 演示数据自检：码点长度必须落在契约范围内，否则宁可不发 */
 function codePointLength(text) {
   let count = 0;
   for (const _ of text) count += 1;
@@ -85,7 +84,13 @@ function assertPool() {
     const length = codePointLength(name);
     if (length > 12) throw new Error(`署名池有一条超长（${length} 码点）：${name}`);
   }
+  for (const name of TREE_NAME_POOL) {
+    const length = codePointLength(name);
+    if (length < 1 || length > 12) throw new Error(`树名池有一条不合规（${length} 码点）：${name}`);
+  }
 }
+
+const TREE_NAME_POOL = NAME_POOL.filter((name) => name !== '');
 
 /** 可复现随机：mulberry32 */
 function createRandom(seed) {
@@ -120,11 +125,12 @@ function createDeck(items, random) {
 }
 
 function usage() {
-  return `用法：node scripts/seed.mjs [--base http://127.0.0.1:8787] [--count 40] [--seed 1] [--dry-run]
+  return `用法：node scripts/seed.mjs [--base http://127.0.0.1:8787] [--trees 3] [--wishes 6] [--seed 1] [--dry-run]
 
 选项：
   --base     服务地址，默认 http://127.0.0.1:8787
-  --count    要造的祝福数量，1..999（默认 40）
+  --trees    要种几棵树，1..50（默认 3）
+  --wishes    每棵树挂几条祝福，1..999 且受总槽位限制（默认 6）
   --seed     随机种子，固定后可复现（可选）
   --dry-run  只检查服务与容量，不真的写入
   --quiet    少打印进度
@@ -163,7 +169,8 @@ async function main() {
     ({ values } = parseArgs({
       options: {
         base: { type: 'string', default: 'http://127.0.0.1:8787' },
-        count: { type: 'string', default: '40' },
+        trees: { type: 'string', default: '3' },
+        wishes: { type: 'string', default: '6' },
         seed: { type: 'string' },
         'dry-run': { type: 'boolean', default: false },
         quiet: { type: 'boolean', default: false },
@@ -183,11 +190,15 @@ async function main() {
 
   const base = String(values.base || '').replace(/\/+$/, '');
   if (!/^https?:\/\//.test(base)) fail('--base 必须是 http(s) 地址', 1);
-  const count = Number(values.count);
-  if (!Number.isInteger(count) || count < 1 || count > 999) fail('--count 必须是 1..999 的整数', 1);
+  const treesCount = Number(values.trees);
+  const wishesPerTree = Number(values.wishes);
+  if (!Number.isInteger(treesCount) || treesCount < 1 || treesCount > 50) fail('--trees 必须是 1..50 的整数', 1);
+  if (!Number.isInteger(wishesPerTree) || wishesPerTree < 1 || wishesPerTree > 999) fail('--wishes 必须是 1..999 的整数', 1);
+  if (wishesPerTree > 999) fail('每棵树最多 999 条祝福', 1);
   const quiet = Boolean(values.quiet);
   const random = createRandom(values.seed === undefined ? (Date.now() ^ (Math.random() * 0xffffffff)) >>> 0 : Number(values.seed) >>> 0);
   const nextWish = createDeck(WISH_POOL, random);
+  const nextTreeName = createDeck(TREE_NAME_POOL, random);
   const nextName = () => random.pick(NAME_POOL);
 
   if (!/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(base)) {
@@ -205,100 +216,103 @@ async function main() {
   if (!health.json || health.json.ok !== true) {
     fail(`健康检查失败：HTTP ${health.status} ${health.text.slice(0, 160)}`);
   }
-  const phase = health.json.phase;
-  const before = Number(health.json.total) || 0;
-  if (before + count > 999) {
-    fail(`容量不足：站点已有 ${before} 条祝福，再加 ${count} 条会超过 999 槽位上限`);
+  if (typeof health.json.trees !== 'number') {
+    fail('目标服务的 /api/health 没有 trees 字段，可能还是 v1 单树后端；请升级到多树版本');
   }
-  if (phase === 'lit') {
-    console.warn('⚠ 站点已点亮（phase=lit）：默认会拒绝新祝福，除非服务端设置了 ALLOW_AFTER_LIGHT=1。');
+  if (health.json.phase === 'lit') {
+    fail('站点已点亮（phase=lit）：点亮后不能再种树/挂祝福（ALLOW_AFTER_LIGHT 只放开挂祝福，且种子需要先种树）。请用 LIGHT_AT 在未来的开发/QA 服务。', 3);
   }
+  const beforeTrees = health.json.trees;
+  const beforeWishes = health.json.wishes;
   if (!quiet) {
-    console.log(`目标 ${base}  phase=${phase}  existing=${before}  plan=+${count}`);
+    console.log(`目标 ${base}  phase=${health.json.phase}  现有 ${beforeTrees} 棵树 / ${beforeWishes} 条祝福`);
+    console.log(`计划：种 ${treesCount} 棵树，每棵挂 ${wishesPerTree} 条祝福（共 ${treesCount * wishesPerTree} 条）`);
   }
   if (values['dry-run']) {
-    console.log(`✓ dry-run：容量足够，可写入 ${count} 条祝福（未实际写入）`);
+    console.log(`✓ dry-run：容量足够，可种 ${treesCount} 棵树、写 ${treesCount * wishesPerTree} 条祝福（未实际写入）`);
     return;
   }
 
-  let created = 0;
-  const ipFor = (index) => `10.66.0.${(index % 250) + 1}`;
-  let writesOnCurrentIp = 0;
-  let ipIndex = 0;
-  /** @type {{cid:string, token:string, used:number} | null} */
-  let currentUser = null;
-  const ornaments = [];
-
+  // 每次写请求换一个伪 IP，绕开本机限流（树 5/小时/IP、写 20/小时/IP）
+  let ipSeq = 0;
   const nextIp = () => {
-    if (writesOnCurrentIp >= 18) {
-      ipIndex += 1;
-      writesOnCurrentIp = 0;
-    }
-    return ipFor(ipIndex);
+    ipSeq += 1;
+    return `10.66.${Math.floor(ipSeq / 250)}.${(ipSeq % 250) + 1}`;
   };
 
-  const newUser = async () => {
-    const ip = ipFor(ipIndex);
-    const session = await request(base, '/api/session', { method: 'POST', body: {}, ip });
+  /** 新建一个身份（cid + token） */
+  const newSession = async () => {
+    const session = await request(base, '/api/session', { method: 'POST', body: {}, ip: nextIp() });
     if (session.status !== 200 || !session.json || typeof session.json.token !== 'string') {
       fail(`创建会话失败：HTTP ${session.status} ${session.text.slice(0, 160)}`, 3);
     }
-    return { cid: session.json.cid, token: session.json.token, used: 0 };
+    return { cid: session.json.cid, token: session.json.token };
   };
 
-  for (let index = 0; index < count; index += 1) {
-    if (!currentUser || currentUser.used >= 1) currentUser = await newUser();
-    const ip = nextIp();
-    const wish = nextWish();
-    const name = nextName();
-    const shape = random.pick(SHAPES);
-    const color = random.pick(COLORS);
-    const result = await request(base, '/api/wish', {
+  // 1) 种树（每棵树一个树主 cid）
+  const trees = [];
+  for (let index = 0; index < treesCount; index += 1) {
+    const owner = await newSession();
+    const hostName = nextTreeName();
+    const result = await request(base, '/api/tree', {
       method: 'POST',
-      body: { wish, name, shape, color },
-      token: currentUser.token,
-      ip,
+      body: { hostName },
+      token: owner.token,
+      ip: nextIp(),
     });
     if (result.status !== 201) {
       const code = result.json && result.json.error ? result.json.error.code : null;
-      if (code === 'LOCKED') {
-        fail('服务端返回 409 LOCKED：站点已点亮且未放开写入。请换 LIGHT_AT 在未来的开发服务，或设置 ALLOW_AFTER_LIGHT=1。', 3);
-      }
-      if (code === 'RATE_LIMITED') {
-        fail('服务端返回 429 RATE_LIMITED：本机写入过于集中，请调高 RATE_LIMIT_PER_HOUR 或稍后重试。', 3);
-      }
-      fail(`写入失败（第 ${index + 1} 个）：HTTP ${result.status} ${result.text.slice(0, 200)}`, 3);
+      if (code === 'RATE_LIMITED') fail('服务端返回 429 RATE_LIMITED：本机种树过于集中，请调高 MAX_TREES_PER_IP_HOUR 或稍后重试。', 3);
+      if (code === 'LOCKED') fail('服务端返回 409 LOCKED：站点已点亮，不能再种树。请用 LIGHT_AT 在未来的开发/QA 服务。', 3);
+      fail(`种树失败（第 ${index + 1} 棵）：HTTP ${result.status} ${result.text.slice(0, 200)}`, 3);
     }
-    currentUser.used += 1;
-    writesOnCurrentIp += 1;
-    created += 1;
-    if (result.json && result.json.ornament) ornaments.push(result.json.ornament);
-    if (!quiet && (created % 10 === 0 || created === count)) {
-      console.log(`  … ${created}/${count}`);
-    }
+    trees.push({ id: result.json.tree.id, sharePath: result.json.sharePath, title: result.json.tree.title });
+    if (!quiet) console.log(`  ✓ 种树 ${index + 1}/${treesCount}：${result.json.tree.title}（${result.json.sharePath}）`);
   }
 
-  const after = await request(base, '/api/state');
-  if (!after.json || after.json.ok === false) {
-    fail(`收尾读取 /api/state 失败：HTTP ${after.status}`, 3);
+  // 2) 写祝福：准备一批写手 cid，每个写手对每棵树写 1 条
+  const writers = [];
+  for (let index = 0; index < wishesPerTree; index += 1) writers.push(await newSession());
+  let written = 0;
+  const failedAt = [];
+  for (const tree of trees) {
+    for (let index = 0; index < writers.length; index += 1) {
+      const writer = writers[index];
+      const wish = nextWish();
+      const name = nextName();
+      const shape = random.pick(SHAPES);
+      const color = random.pick(COLORS);
+      const result = await request(base, `/api/tree/${tree.id}/wish`, {
+        method: 'POST',
+        body: { wish, name, shape, color },
+        token: writer.token,
+        ip: nextIp(),
+      });
+      if (result.status !== 201) {
+        const code = result.json && result.json.error ? result.json.error.code : null;
+        failedAt.push(`${tree.id}: HTTP ${result.status} ${code || ''}`);
+        continue;
+      }
+      written += 1;
+    }
+    if (!quiet) console.log(`  … 树 ${tree.title} 已挂 ${writers.length} 条祝福`);
   }
-  const total = after.json.total;
-  const mineSeen = Array.isArray(after.json.mine) ? after.json.mine.length : 0;
+  if (failedAt.length > 0) {
+    fail(`有 ${failedAt.length} 条祝福写入失败（前 3 条：${failedAt.slice(0, 3).join('；')}）`, 3);
+  }
 
-  const byKey = new Map();
-  for (const item of ornaments) byKey.set(`${item.shape}/${item.color}`, (byKey.get(`${item.shape}/${item.color}`) || 0) + 1);
-  const distribution = [...byKey.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .map(([key, n]) => {
-      const [shape, color] = key.split('/');
-      return `${SHAPE_LABELS[shape] || shape}·${COLOR_LABELS[color] || color} ${n}`;
-    })
-    .join('，');
+  const after = await request(base, '/api/health');
+  const afterTrees = after.json ? after.json.trees : beforeTrees + treesCount;
+  const afterWishes = after.json ? after.json.wishes : beforeWishes + written;
 
-  console.log(`✓ 已写入 ${created} 条祝福，站点总数 ${total}；本次会话可见 mine=${mineSeen}`);
-  console.log(`  挂饰分布：${distribution}`);
+  const distribution = new Map();
+  for (const tree of trees) distribution.set(tree.title, (distribution.get(tree.title) || 0) + writers.length);
+  const treeList = trees.map((tree) => `${tree.title} → ${tree.sharePath}`).join('\n  ');
+
+  console.log(`✓ 已种 ${treesCount} 棵树、写 ${written} 条祝福；站点现在 ${afterTrees} 棵树 / ${afterWishes} 条祝福`);
+  console.log(`  分享链接：\n  ${treeList}`);
   console.log('  提示：演示数据写在目标服务的数据文件里，正式数据请换一个 DATA_FILE 再跑。');
-  console.log('  点亮前看不到文字属正常（产品硬规则）；管理员可看：/api/admin/wishes?key=<ADMIN_KEY>');
+  console.log('  点亮前看不到别人的文字属正常（产品硬规则）；管理员可看：/api/admin/trees?key=<ADMIN_KEY>');
 }
 
 main().catch((error) => {

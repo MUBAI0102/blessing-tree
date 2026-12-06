@@ -441,3 +441,120 @@ body.is-locked {
     background: rgba(185, 220, 255, 0.12);
   }
 }
+
+/* --------------------------------------------------------------------------
+   v2 多树：入口 / 分享完成 / 我的树 / 树主条
+   -------------------------------------------------------------------------- */
+
+/* 入口页 */
+.page--landing .hero-sub {
+  margin-top: 20px;
+}
+
+.landing-form .field-input {
+  background: rgba(255, 255, 255, 0.045);
+  font-size: 16px;
+}
+
+.landing-form .field-input:focus {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.landing-form .btn-block {
+  margin-top: 12px;
+}
+
+.landing-error:not([hidden]) {
+  margin-top: 14px;
+}
+
+.my-tree-card .fineprint {
+  text-align: left;
+  margin-top: 14px;
+}
+
+/* 分享完成层：大标题直接是树名，副标题只留一句提示 */
+#share-done-heading {
+  overflow-wrap: anywhere;
+}
+
+#share-done-title {
+  margin: 10px 0 2px;
+  font-size: 12.5px;
+  line-height: 1.8;
+  letter-spacing: 0.04em;
+  color: var(--ink-dim);
+  overflow-wrap: anywhere;
+}
+
+#share-done .share-link-row {
+  width: 100%;
+}
+
+#share-link {
+  font-family: var(--font-latin);
+  letter-spacing: 0.02em;
+  color: rgba(255, 250, 238, 0.82);
+}
+
+#share-done .btn-block {
+  margin-top: 10px;
+}
+
+/* 树主条：揭幕 / 开墙时收起来 */
+.host-bar {
+  max-width: calc(100vw - 40px);
+}
+
+.host-bar-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.is-revealing .host-bar,
+body.is-wall-open .host-bar {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.host-bar .btn {
+  white-space: nowrap;
+}
+
+/* 入口 / 树的切换 */
+body[data-page="landing"] .page--tree,
+body[data-page="tree"] .page--landing {
+  display: none !important;
+}
+
+/* 结果页：朋友转化按钮和分享卡之间的节奏 */
+#result .btn-block.btn-primary {
+  margin-top: 4px;
+}
+
+/* 入口页顶栏右上角的「2026 · 平安夜」和 eyebrow 重复，收起来（? 按钮保留） */
+body[data-page="landing"] .topbar-phase {
+  display: none;
+}
+
+/* 树页加载态按钮 */
+#btn-hang[disabled] {
+  font-size: 13px;
+  letter-spacing: 0.05em;
+}
+
+@media (max-width: 900px) {
+  .host-bar {
+    max-width: calc(100vw - 32px);
+  }
+
+  #share-done .sheet-panel {
+    padding-top: 26px;
+  }
+
+  /* 手机端入口整体垂直居中（内容超长时 margin auto 归零，仍可滚动） */
+  .landing-inner {
+    margin: auto 0;
+  }
+}
+

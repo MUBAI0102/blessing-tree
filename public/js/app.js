@@ -1,15 +1,11 @@
 /**
- * 把祝福挂上树 · 前端交互（零依赖，原生 ES module）
+ * 种一棵我的圣诞树 · 前端（零依赖，原生 ES module，v2 多树）
  *
- * 职责：
- *   - 身份（localStorage cid + token，POST /api/session）
- *   - GET /api/state 首屏渲染、服务端时间倒计时、growth/total
- *   - 挂祝福：挂饰选择器、预览、校验、POST /api/wish、飞入动画、结果页
- *   - 祝福墙：点亮前「本人可读 / 他人锁定」，点亮后全部可读，与树上挂饰互相联动
- *   - 12/24 20:00 自动揭幕；点亮态进入时播放缩短版揭幕并打开墙
- *   - 分享卡（sharecard.js）、toast、弹层焦点管理、微信 / iOS 兼容
+ * 路由：
+ *   /            入口：未种树 → 种树表单；已种树 → 「我的树」卡片
+ *   /t/<treeId>  某棵树：题图/倒计时/挂祝福/祝福墙/揭幕
  *
- * 只使用契约第 7 节的 TreeScene 接口；所有用户文字一律 textContent。
+ * 数据接口以 docs/MULTI-TREE.md 为准；不改变服务端字段，只做渲染与交互。
  */
 
 import {
@@ -27,13 +23,16 @@ import { renderShareCard } from './sharecard.js';
 
 const LS_CID = 'tree.cid';
 const LS_TOKEN = 'tree.token';
-const MAX_WISHES = 1;
+
 const MAX_SLOTS = 999;
 const WISH_MAX = 60;
 const NAME_MAX = 12;
-const DEFAULT_TITLE = '平安夜 · 祝福树';
-const EASE_FALLBACK = 700;
 const CLOCK_TICK = 500;
+const EASE_FALLBACK = 700;
+
+const DEFAULT_LIGHT_AT = Date.parse('2026-12-24T20:00:00+08:00');
+const DEFAULT_SITE_TITLE = '平安夜 · 祝福树';
+const DEFAULT_DOC_TITLE = '种一棵我的圣诞树 · 2026 平安夜';
 
 const byId = (id) => document.getElementById(id);
 
@@ -44,9 +43,40 @@ const byId = (id) => document.getElementById(id);
 const el = {
   body: document.body,
   canvas: byId('tree-canvas'),
+  brandHome: byId('brand-home'),
   brandTitle: byId('brand-title'),
   topbarPhase: byId('topbar-phase'),
   btnInfo: byId('btn-info'),
+
+  /* 入口 */
+  landing: byId('landing'),
+  landingTitle: byId('landing-title'),
+  landingSub: byId('landing-sub'),
+  landingForm: byId('landing-form'),
+  landingName: byId('landing-name'),
+  btnCreateTree: byId('btn-create-tree'),
+  landingError: byId('landing-error'),
+  myTreeCard: byId('my-tree-card'),
+  myTreeTitle: byId('my-tree-title'),
+  myTreeCount: byId('my-tree-count'),
+  btnCopyMyLink: byId('btn-copy-my-link'),
+  btnOpenMyTree: byId('btn-open-my-tree'),
+
+  /* 分享完成层 */
+  shareDone: byId('share-done'),
+  shareDoneHeading: byId('share-done-heading'),
+  shareDoneTitle: byId('share-done-title'),
+  shareLink: byId('share-link'),
+  btnCopyShare: byId('btn-copy-share'),
+  btnShareOpenTree: byId('btn-share-open-tree'),
+  btnShareClose: byId('btn-share-close'),
+  shareDoneHint: byId('share-done-hint'),
+
+  /* 树页 */
+  treePage: byId('tree-page'),
+  hostBar: byId('host-bar'),
+  hostBarTitle: byId('host-bar-title'),
+  btnHostCopy: byId('btn-host-copy'),
   hero: byId('hero'),
   heroEyebrow: byId('hero-eyebrow'),
   heroTitle: byId('hero-title'),
@@ -58,22 +88,8 @@ const el = {
   statGrowth: byId('stat-growth'),
   btnHang: byId('btn-hang'),
   btnWall: byId('btn-wall'),
-  composer: byId('composer'),
-  ornamentPreview: byId('ornament-preview'),
-  pickerShapes: byId('picker-shapes'),
-  pickerColors: byId('picker-colors'),
-  wishInput: byId('wish-input'),
-  wishCount: byId('wish-count'),
-  nameInput: byId('name-input'),
-  btnSubmit: byId('btn-submit'),
-  result: byId('result'),
-  resultKicker: document.querySelector('#result .result-kicker'),
-  resultNo: byId('result-no'),
-  resultOrnament: byId('result-ornament'),
-  resultWish: byId('result-wish'),
-  resultMeta: byId('result-meta'),
-  btnShareCard: byId('btn-share-card'),
-  btnResultWall: byId('btn-result-wall'),
+
+  /* 祝福墙 */
   wall: byId('wall'),
   wallGrid: byId('wall-grid'),
   wallKicker: byId('wall-kicker'),
@@ -82,6 +98,31 @@ const el = {
   wallFoot: byId('wall-foot'),
   wallCount: byId('wall-count'),
   btnWallBack: byId('btn-wall-back'),
+
+  /* 挂祝福 */
+  composer: byId('composer'),
+  ornamentPreview: byId('ornament-preview'),
+  pickerShapes: byId('picker-shapes'),
+  pickerColors: byId('picker-colors'),
+  wishInput: byId('wish-input'),
+  wishCount: byId('wish-count'),
+  nameInput: byId('name-input'),
+  btnSubmit: byId('btn-submit'),
+
+  /* 结果 / 分享卡 */
+  result: byId('result'),
+  resultKicker: document.querySelector('#result .result-kicker'),
+  resultNo: byId('result-no'),
+  resultOrnament: byId('result-ornament'),
+  resultWish: byId('result-wish'),
+  resultMeta: byId('result-meta'),
+  btnPlant: byId('btn-plant'),
+  btnShareCard: byId('btn-share-card'),
+  btnResultWall: byId('btn-result-wall'),
+  shareModal: byId('share-modal'),
+  shareImg: byId('share-img'),
+
+  /* 揭幕 / 信息 / toast */
   reveal: byId('reveal'),
   revealDate: document.querySelector('#reveal .reveal-date'),
   revealTitle: byId('reveal-title'),
@@ -89,12 +130,10 @@ const el = {
   revealWitness: byId('reveal-witness'),
   btnSkipReveal: byId('btn-skip-reveal'),
   info: byId('info'),
-  shareModal: byId('share-modal'),
-  shareImg: byId('share-img'),
   toast: byId('toast'),
 };
 
-/* 首屏里由状态驱动的静态文案（默认值与 index.html 一致） */
+/* 首屏统计卡的静态标签（点亮后换文案，再切回来） */
 const STAT_LABELS = {
   total: el.statTotal && el.statTotal.parentNode ? el.statTotal.parentNode.querySelector('.stat-label') : null,
   growth: el.statGrowth && el.statGrowth.parentNode ? el.statGrowth.parentNode.querySelector('.stat-label') : null,
@@ -113,45 +152,52 @@ const S = {
   token: '',
   identityPromise: null,
 
-  state: null,
-  phase: null, // 'growing' | 'lit' | null
-  serverOffset: 0, // serverNow - Date.now()
+  route: null, // 'landing' | 'tree'
+  routeSeq: 0,
+  treeId: '',
+
+  treeState: null,
+  tree: null,
+  myTree: null,
+  phase: null,
   total: 0,
+  growth: 0,
   mineCount: 0,
+  lightAt: DEFAULT_LIGHT_AT,
+  serverOffset: 0,
   witnessOrdinal: 0,
   witnessed: 0,
 
   scene: null,
   sceneMode: 'dark',
   ornSig: '',
-  reducedMotion: false,
-
-  reveal: 'idle', // idle | pending | running | done
+  reveal: 'idle',
   lightTriggered: false,
 
   lockedByServer: false,
-  limitReached: false,
+  treeFull: false,
   submitting: false,
   lastSubmitAt: 0,
 
   currentResult: null,
+  shareDoneTree: null,
   selectedShape: 'ball',
   selectedColor: 'gold',
 
   overlayStack: [],
   wallToken: 0,
   wallOpen: false,
-  wallNeedsSkeleton: false,
   pendingScrollId: null,
   pendingFlashId: null,
   pendingFlashTimer: 0,
   iconObserver: null,
 
-  fetching: null,
-  booted: false,
+  reducedMotion: false,
   clockTimer: 0,
   toastTimer: 0,
   countUpToken: 0,
+  pendingLandingError: '',
+  booted: false,
 };
 
 /* ------------------------------------------------------------------ *
@@ -159,18 +205,13 @@ const S = {
  * ------------------------------------------------------------------ */
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
-
 const pad2 = (n) => String(n).padStart(2, '0');
-
 const codePoints = (str) => Array.from(String(str));
-
 const codeLen = (str) => codePoints(str).length;
-
 const serverNow = () => Date.now() + S.serverOffset;
-
 const isLit = () => S.phase === 'lit';
+const isTreePage = () => S.route === 'tree' && Boolean(S.tree);
 
 const prefersReducedMotion = () =>
   typeof window.matchMedia === 'function' &&
@@ -191,7 +232,7 @@ const storage = {
     try {
       window.localStorage.setItem(key, value);
     } catch (err) {
-      /* 隐私模式 / 存储被禁用时静默降级 */
+      /* 隐私模式忽略 */
     }
   },
   del(key) {
@@ -229,6 +270,15 @@ function makeCid() {
 
 function setText(node, text) {
   if (node) node.textContent = text;
+}
+
+function setRich(node, line1, line2) {
+  if (!node) return;
+  node.replaceChildren(document.createTextNode(line1));
+  if (line2) {
+    node.appendChild(document.createElement('br'));
+    node.appendChild(document.createTextNode(line2));
+  }
 }
 
 function setButtonLabel(btn, text, mark) {
@@ -289,7 +339,7 @@ function dayLabel(at) {
 }
 
 function lightLabel(short) {
-  const t = S.state && S.state.site ? S.state.site.lightAt : 0;
+  const t = Number(S.lightAt);
   const fallback = short ? '2026.12.24 20:00' : '12 月 24 日 20:00';
   if (!Number.isFinite(t) || t <= 0) return fallback;
   try {
@@ -325,20 +375,104 @@ function lightDateLabel() {
   return space > 0 ? full.slice(0, space) : full;
 }
 
+function treeShareUrl(treeId) {
+  const id = treeId || S.treeId;
+  if (!id) return `${location.origin}/`;
+  return `${location.origin}/t/${id}`;
+}
+
+/* ------------------------------------------------------------------ *
+ * 复制（clipboard + execCommand 兜底，微信可用）
+ * ------------------------------------------------------------------ */
+
+async function copyText(text) {
+  const value = String(text || '');
+  if (!value) return false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch (err) {
+    /* 微信 / 非安全上下文会拒绝，走兜底 */
+  }
+  try {
+    const input = document.createElement('textarea');
+    input.value = value;
+    input.setAttribute('readonly', '');
+    input.style.position = 'fixed';
+    input.style.top = '0';
+    input.style.left = '-9999px';
+    input.style.opacity = '0';
+    document.body.appendChild(input);
+    input.select();
+    input.setSelectionRange(0, value.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(input);
+    return Boolean(ok);
+  } catch (err) {
+    return false;
+  }
+}
+
+function selectInput(node) {
+  if (!node || typeof node.select !== 'function') return;
+  try {
+    node.focus({ preventScroll: true });
+  } catch (err) {
+    node.focus();
+  }
+  try {
+    node.select();
+    node.setSelectionRange(0, String(node.value || '').length);
+  } catch (err) {
+    /* ignore */
+  }
+}
+
+async function copyWithToast(text, inputNode) {
+  const ok = await copyText(text);
+  if (ok) {
+    toast('链接已复制');
+  } else {
+    if (inputNode) selectInput(inputNode);
+    toast('复制没成功，长按输入框手动复制');
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Toast
+ * ------------------------------------------------------------------ */
+
+function toast(message, type) {
+  if (!el.toast) return;
+  el.toast.textContent = String(message);
+  el.toast.hidden = false;
+  el.toast.classList.toggle('is-error', type === 'error');
+  el.toast.style.animation = 'none';
+  void el.toast.offsetWidth;
+  el.toast.style.animation = '';
+  clearTimeout(S.toastTimer);
+  S.toastTimer = setTimeout(() => {
+    el.toast.hidden = true;
+  }, type === 'error' ? 3800 : 3000);
+}
+
 /* ------------------------------------------------------------------ *
  * HTTP / 身份
  * ------------------------------------------------------------------ */
 
-function apiError(message, code, status) {
+function apiError(message, code, status, data) {
   const err = new Error(message);
   err.code = code || 'SERVER_ERROR';
   err.status = status || 0;
+  err.data = data || null;
   return err;
 }
 
 function defaultHttpMessage(status) {
   if (status === 401) return '身份失效了，刷新一下页面再试';
-  if (status === 404) return '接口不在，可能服务还没启动';
+  if (status === 404) return '没找到';
   if (status === 429) return '操作有点频繁，歇一会儿再试';
   if (status >= 500) return '服务器打了个盹，稍后再试';
   return '请求没成功，再试一次';
@@ -382,18 +516,18 @@ async function httpJson(path, { method = 'GET', body = null, auth = false, timeo
 }
 
 async function requestSession(cid) {
-  const { res, data } = await httpJson('/api/session', {
-    method: 'POST',
-    body: { cid },
-    auth: false,
-  });
+  const { res, data } = await httpJson('/api/session', { method: 'POST', body: { cid }, auth: false });
   if (!res.ok) {
-    const msg = data && data.error && data.error.message;
-    throw apiError(msg || '身份创建失败', (data && data.error && data.error.code) || 'UNAUTHORIZED', res.status);
+    throw apiError(
+      (data && data.error && data.error.message) || '身份创建失败',
+      (data && data.error && data.error.code) || 'UNAUTHORIZED',
+      res.status,
+      data
+    );
   }
   const nextCid = data && typeof data.cid === 'string' && data.cid ? data.cid : cid;
   const token = data && typeof data.token === 'string' ? data.token : '';
-  if (!token) throw apiError('身份创建失败', 'UNAUTHORIZED', res.status);
+  if (!token) throw apiError('身份创建失败', 'UNAUTHORIZED', res.status, data);
   S.cid = nextCid;
   S.token = token;
   storage.set(LS_CID, S.cid);
@@ -403,7 +537,6 @@ async function requestSession(cid) {
 function ensureIdentity(force) {
   if (!force && S.token) return Promise.resolve();
   if (!force && S.identityPromise) return S.identityPromise;
-
   S.identityPromise = (async () => {
     if (!S.cid) S.cid = storage.get(LS_CID) || makeCid();
     storage.set(LS_CID, S.cid);
@@ -412,7 +545,6 @@ function ensureIdentity(force) {
   })().finally(() => {
     S.identityPromise = null;
   });
-
   return S.identityPromise;
 }
 
@@ -420,7 +552,6 @@ async function recoverIdentity() {
   try {
     await requestSession(S.cid || makeCid());
   } catch (err) {
-    // 旧 cid 换不出 token，就彻底重建身份
     S.cid = makeCid();
     S.token = '';
     storage.set(LS_CID, S.cid);
@@ -431,89 +562,530 @@ async function recoverIdentity() {
 
 async function api(path, { method = 'GET', body = null, auth = true, timeout = 15000 } = {}) {
   if (auth) await ensureIdentity(false);
-
   let { res, data } = await httpJson(path, { method, body, auth, timeout });
-
   if (res.status === 401 && auth) {
-    // 401：重建身份后重试一次
     await recoverIdentity();
     ({ res, data } = await httpJson(path, { method, body, auth, timeout }));
   }
-
   if (!res.ok) {
     const info = data && data.error ? data.error : null;
-    throw apiError(
-      (info && info.message) || defaultHttpMessage(res.status),
-      (info && info.code) || 'SERVER_ERROR',
-      res.status
-    );
+    throw apiError((info && info.message) || defaultHttpMessage(res.status), (info && info.code) || 'SERVER_ERROR', res.status, data);
   }
   return data;
 }
 
 /* ------------------------------------------------------------------ *
- * state 归一化
+ * 数据归一化
  * ------------------------------------------------------------------ */
 
-function normalizeState(raw) {
-  const data = raw && typeof raw === 'object' ? raw : {};
-  const siteRaw = data.site && typeof data.site === 'object' ? data.site : {};
-
-  const now = Number(data.now);
-  const lightAt = Number(siteRaw.lightAt) || 0;
-  const startAt = Number(siteRaw.startAt) || 0;
-
-  let phase = data.phase === 'lit' ? 'lit' : data.phase === 'growing' ? 'growing' : null;
-  if (!phase) phase = lightAt > 0 && now >= lightAt ? 'lit' : 'growing';
-
-  const ornaments = Array.isArray(data.ornaments)
-    ? data.ornaments.filter((o) => o && typeof o === 'object')
-    : [];
-  const mine = Array.isArray(data.mine) ? data.mine.filter((o) => o && typeof o === 'object') : [];
-  const wishes = Array.isArray(data.wishes) ? data.wishes.filter((o) => o && typeof o === 'object') : null;
-
-  const totalRaw = Number(data.total);
-  const total = Number.isFinite(totalRaw) ? totalRaw : ornaments.length;
-
+function normalizeTreeSummary(raw) {
+  const t = raw && typeof raw === 'object' ? raw : {};
+  const id = typeof t.id === 'string' ? t.id : String(t.id || '');
+  const hostName = typeof t.hostName === 'string' ? t.hostName.trim() : '';
+  const fallbackTitle = hostName ? `${hostName}的圣诞树` : '一棵圣诞树';
+  const title = typeof t.title === 'string' && t.title.trim() ? t.title.trim() : fallbackTitle;
   return {
-    site: {
-      title:
-        typeof siteRaw.title === 'string' && siteRaw.title.trim() ? siteRaw.title.trim() : DEFAULT_TITLE,
-      hostName: typeof siteRaw.hostName === 'string' ? siteRaw.hostName.trim() : '',
-      startAt,
-      lightAt,
-    },
-    now: Number.isFinite(now) ? now : Date.now(),
+    id,
+    title,
+    hostName,
+    createdAt: Number(t.createdAt) || 0,
+    isOwner: Boolean(t.isOwner),
+    total: Number.isFinite(Number(t.total)) ? Number(t.total) : 0,
+    witnessed: Number.isFinite(Number(t.witnessed)) ? Number(t.witnessed) : 0,
+  };
+}
+
+function normalizeTreeState(raw) {
+  const d = raw && typeof raw === 'object' ? raw : {};
+  const lightAt = Number(d.lightAt) || DEFAULT_LIGHT_AT;
+  const now = Number.isFinite(Number(d.now)) ? Number(d.now) : Date.now();
+  const tree = normalizeTreeSummary(d.tree);
+  let phase = d.phase === 'lit' ? 'lit' : d.phase === 'growing' ? 'growing' : null;
+  if (!phase) phase = now >= lightAt ? 'lit' : 'growing';
+
+  const ornaments = Array.isArray(d.ornaments) ? d.ornaments.filter((o) => o && typeof o === 'object') : [];
+  const mine = Array.isArray(d.mine) ? d.mine.filter((o) => o && typeof o === 'object') : [];
+  const wishes = Array.isArray(d.wishes) ? d.wishes.filter((o) => o && typeof o === 'object') : null;
+  const total = Number.isFinite(Number(d.total)) ? Number(d.total) : tree.total || ornaments.length;
+  tree.total = total;
+
+  let growth = Number(d.growth);
+  if (!Number.isFinite(growth)) {
+    growth = tree.createdAt && lightAt > tree.createdAt ? clamp01((now - tree.createdAt) / (lightAt - tree.createdAt)) : 0;
+  }
+  return {
+    now,
     phase,
-    growth: clamp01(Number(data.growth) || 0),
-    total: Math.max(0, total),
-    witnessed: Number.isFinite(Number(data.witnessed)) ? Number(data.witnessed) : 0,
+    growth: clamp01(growth),
+    lightAt,
+    tree,
     ornaments,
     mine,
     wishes,
   };
 }
 
-async function fetchState() {
-  return normalizeState(await api('/api/state', { auth: true }));
+async function fetchMyTree() {
+  try {
+    const data = await api('/api/my', { auth: true });
+    return { tree: data && data.tree ? normalizeTreeSummary(data.tree) : null, error: null };
+  } catch (err) {
+    return { tree: null, error: err };
+  }
 }
 
-function refreshState({ silent = true } = {}) {
-  if (S.fetching) return S.fetching;
-  S.fetching = (async () => {
-    try {
-      const data = await fetchState();
-      S.serverOffset = data.now - Date.now();
-      applyState(data);
-      return data;
-    } catch (err) {
-      if (!silent) toast(err.message || '没刷新出来，再试一次', 'error');
-      return null;
-    } finally {
-      S.fetching = null;
+async function fetchTreeState(treeId) {
+  const data = await api(`/api/tree/${encodeURIComponent(treeId)}`, { auth: true });
+  return normalizeTreeState(data);
+}
+
+/* ------------------------------------------------------------------ *
+ * 路由
+ * ------------------------------------------------------------------ */
+
+function parseRoute() {
+  const path = location.pathname;
+  if (path === '/' || path === '') return { name: 'landing' };
+  const match = path.match(/^\/t\/([a-z0-9]{1,32})\/?$/i);
+  if (match) return { name: 'tree', id: match[1].toLowerCase() };
+  return { name: 'unknown' };
+}
+
+function navigate(path, { replace = false } = {}) {
+  if (path === `${location.pathname}${location.search}`) {
+    renderRoute();
+    return;
+  }
+  try {
+    if (replace) history.replaceState({ route: path }, '', path);
+    else history.pushState({ route: path }, '', path);
+  } catch (err) {
+    location.href = path;
+    return;
+  }
+  renderRoute();
+}
+
+function setPage(name) {
+  if (el.landing) el.landing.hidden = name !== 'landing';
+  if (el.treePage) el.treePage.hidden = name !== 'tree';
+  el.body.dataset.page = name;
+}
+
+function resetRouteUI() {
+  closeAllOverlays();
+  resetRevealUI();
+  S.lightTriggered = false;
+  S.lockedByServer = false;
+  S.treeFull = false;
+  S.witnessOrdinal = 0;
+  S.witnessed = 0;
+  S.pendingScrollId = null;
+  S.pendingFlashId = null;
+  clearTimeout(S.pendingFlashTimer);
+  S.wallToken++;
+  if (el.hostBar) el.hostBar.hidden = true;
+  el.body.classList.remove('is-lit');
+}
+
+function resetRevealUI() {
+  S.reveal = 'idle';
+  if (el.reveal) {
+    el.reveal.hidden = true;
+    el.reveal.classList.remove('is-out');
+  }
+  el.body.classList.remove('is-revealing');
+}
+
+async function renderRoute() {
+  const route = parseRoute();
+  if (route.name === 'unknown') {
+    navigate('/', { replace: true });
+    return;
+  }
+  S.routeSeq++;
+  const seq = S.routeSeq;
+  resetRouteUI();
+  if (route.name === 'landing') await renderLanding(seq);
+  else await renderTree(route.id, seq);
+}
+
+/* ------------------------------------------------------------------ *
+ * 入口页 /
+ * ------------------------------------------------------------------ */
+
+function setLandingError(message) {
+  if (!el.landingError) return;
+  if (message) {
+    el.landingError.textContent = message;
+    el.landingError.hidden = false;
+  } else {
+    el.landingError.textContent = '';
+    el.landingError.hidden = true;
+  }
+}
+
+/**
+ * 入口页大标题 / 副标题：
+ *   没种过树 →「种一棵 / 我的圣诞树」+ 种树引导
+ *   已种过树 →「我的 / 圣诞树」+ 分享引导（和下面 my-tree-card 一致）
+ */
+function setLandingCopy(hasTree) {
+  if (el.landingTitle) {
+    const lines = hasTree ? ['我的', '圣诞树'] : ['种一棵', '我的圣诞树'];
+    el.landingTitle.replaceChildren(
+      ...lines.map((text) => {
+        const span = document.createElement('span');
+        span.textContent = text;
+        return span;
+      })
+    );
+  }
+  if (el.landingSub) {
+    if (hasTree) {
+      setText(el.landingSub, '把链接发给朋友，他们在你的树上写祝福。');
+    } else {
+      setRich(el.landingSub, '写下你的祝福，分享给朋友。', '他们也能种一棵自己的。');
     }
-  })();
-  return S.fetching;
+  }
+}
+
+function fillMyTreeCard(tree) {
+  if (!tree) return;
+  setText(el.myTreeTitle, tree.title);
+  setText(el.myTreeCount, `${tree.total} 个祝福已封存`);
+  if (el.myTreeCard) el.myTreeCard.hidden = false;
+  if (el.landingForm) el.landingForm.hidden = true;
+  setLandingCopy(true);
+}
+
+async function renderLanding(seq) {
+  S.route = 'landing';
+  S.treeId = '';
+  S.treeState = null;
+  S.tree = null;
+  S.phase = null;
+  setPage('landing');
+  document.title = DEFAULT_DOC_TITLE;
+  setText(el.brandTitle, DEFAULT_SITE_TITLE);
+  setText(el.topbarPhase, '2026 · 平安夜');
+  if (el.heroCountdown) el.heroCountdown.hidden = true;
+  if (el.landingForm) el.landingForm.hidden = true;
+  if (el.myTreeCard) el.myTreeCard.hidden = true;
+  setLandingError('');
+  setLandingCopy(false);
+  sceneLanding();
+
+  const result = await fetchMyTree();
+  if (seq !== S.routeSeq) return;
+  S.myTree = result.tree || null;
+  if (S.myTree) {
+    fillMyTreeCard(S.myTree);
+  } else {
+    setLandingCopy(false);
+    if (el.landingForm) el.landingForm.hidden = false;
+  }
+  if (result.error) {
+    setLandingError(`没连上服务器：${result.error.message || '稍后再试'}`);
+    if (el.landingForm) el.landingForm.hidden = false;
+  }
+  if (S.pendingLandingError) {
+    setLandingError(S.pendingLandingError);
+    S.pendingLandingError = '';
+  }
+}
+
+function sceneLanding() {
+  ensureScene();
+  if (!S.scene) return;
+  try {
+    S.scene.setOrnaments(landingSampleOrnaments());
+    S.ornSig = '';
+    S.scene.setGrowth(0.45);
+    S.scene.setMode('dark');
+    S.sceneMode = 'dark';
+  } catch (err) {
+    /* ignore */
+  }
+}
+
+/** 入口页的装饰性挂饰：固定种子、非真实数据，只负责「第一眼好看」 */
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function random() {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function landingSampleOrnaments() {
+  const rng = mulberry32(20261224);
+  const count = 16;
+  const list = [];
+  for (let i = 0; i < count; i++) {
+    list.push({
+      id: `demo_${i}`,
+      slot: Math.floor(((i + 0.5) / count) * 999),
+      shape: SHAPES[Math.floor(rng() * SHAPES.length)],
+      color: COLORS[Math.floor(rng() * COLORS.length)],
+    });
+  }
+  return list;
+}
+
+async function createTree(event) {
+  if (event && typeof event.preventDefault === 'function') event.preventDefault();
+  if (!el.landingName || !el.btnCreateTree) return;
+  if (el.btnCreateTree.classList.contains('btn-busy')) return;
+
+  const hostName = el.landingName.value.trim();
+  const nameLen = codeLen(hostName);
+  if (!nameLen) {
+    setLandingError('先写下你的名字吧');
+    el.landingName.focus();
+    return;
+  }
+  if (nameLen > NAME_MAX) {
+    setLandingError(`名字最多 ${NAME_MAX} 个字`);
+    return;
+  }
+
+  setLandingError('');
+  setBusy(el.btnCreateTree, true, '正在种树…');
+  try {
+    const data = await api('/api/tree', { method: 'POST', body: { hostName } });
+    const tree = normalizeTreeSummary(data && data.tree);
+    const sharePath = data && typeof data.sharePath === 'string' ? data.sharePath : `/t/${tree.id}`;
+    if (!tree.id) throw apiError('树没种成，再试一次', 'SERVER_ERROR', 0, data);
+    S.myTree = tree;
+    fillMyTreeCard(tree);
+    openShareDone(tree, sharePath);
+  } catch (err) {
+    if (err && err.code === 'TREE_EXISTS') {
+      const payload = (err.data && (err.data.error || err.data)) || {};
+      const existing = normalizeTreeSummary(payload.tree);
+      if (existing.id) {
+        S.myTree = existing;
+        navigate(`/t/${existing.id}`);
+      } else {
+        navigate('/');
+      }
+      return;
+    }
+    if (err && err.code === 'LOCKED') {
+      setLandingError('已经点亮了，现在不能再种新的树了。');
+    } else if (err && err.code === 'BAD_INPUT') {
+      setLandingError(err.message || `名字最多 ${NAME_MAX} 个字`);
+    } else {
+      setLandingError(err && err.message ? err.message : '树种失败了，再试一次');
+    }
+  } finally {
+    setBusy(el.btnCreateTree, false);
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * 分享完成层
+ * ------------------------------------------------------------------ */
+
+function openShareDone(tree, sharePath) {
+  const url = sharePath && /^https?:/i.test(sharePath) ? sharePath : `${location.origin}${sharePath || `/t/${tree.id}`}`;
+  S.shareDoneTree = tree;
+  // 大标题直接是树名，副标题只留一句话，不再重复「你的圣诞树 / 小粉的圣诞树」
+  setText(el.shareDoneHeading, tree.title);
+  setText(el.shareDoneTitle, '把链接发给朋友，他们点开就能写祝福。');
+  if (el.shareLink) el.shareLink.value = url;
+  if (el.shareDoneHint) setText(el.shareDoneHint, '也可以长按输入框手动复制。');
+  openOverlay('share-done');
+}
+
+function shareDoneUrl() {
+  if (el.shareLink && el.shareLink.value) return el.shareLink.value;
+  return treeShareUrl(S.shareDoneTree && S.shareDoneTree.id);
+}
+
+/* ------------------------------------------------------------------ *
+ * 树页 /t/<id>
+ * ------------------------------------------------------------------ */
+
+function showTreeLoading() {
+  setText(el.brandTitle, '圣诞树');
+  document.title = '一棵圣诞树 · 把祝福挂上树';
+  setText(el.heroEyebrow, '2026 · 平安夜');
+  setText(el.heroSub, '正在打开这棵树…');
+  setText(el.statTotal, '—');
+  setText(el.statGrowth, '—');
+  if (el.heroCountdown) el.heroCountdown.hidden = true;
+  if (el.heroNote) el.heroNote.hidden = true;
+  if (el.heroStats) el.heroStats.hidden = false;
+  if (el.btnHang) {
+    setButtonLabel(el.btnHang, '正在打开…', '');
+    el.btnHang.disabled = true;
+  }
+  if (el.btnWall) el.btnWall.hidden = true;
+  if (el.hostBar) el.hostBar.hidden = true;
+}
+
+async function renderTree(treeId, seq) {
+  S.route = 'tree';
+  S.treeId = treeId;
+  S.treeState = null;
+  S.tree = null;
+  S.phase = null;
+  S.total = 0;
+  S.mineCount = 0;
+  setPage('tree');
+  showTreeLoading();
+  ensureScene();
+  if (S.scene) {
+    try {
+      S.scene.setOrnaments([]);
+      S.ornSig = '';
+      S.scene.setMode('dark');
+      S.sceneMode = 'dark';
+    } catch (err) {
+      /* ignore */
+    }
+  }
+
+  const myPromise = fetchMyTree();
+  try {
+    const state = await fetchTreeState(treeId);
+    const my = await myPromise;
+    if (seq !== S.routeSeq) return;
+    if (my.tree) S.myTree = my.tree;
+    applyTreeState(state);
+  } catch (err) {
+    if (seq !== S.routeSeq) return;
+    if (err && err.code === 'NOT_FOUND') {
+      S.pendingLandingError = '这棵树找不到了，回入口重新种一棵吧。';
+      navigate('/', { replace: true });
+      return;
+    }
+    setText(el.heroSub, '这棵树暂时打不开，检查网络后再试一次。');
+    if (el.btnHang) {
+      setButtonLabel(el.btnHang, '刷新页面试试', '');
+      el.btnHang.disabled = true;
+    }
+    toast((err && err.message) || '没连上服务器', 'error');
+  }
+}
+
+function applyTreeState(state) {
+  S.treeState = state;
+  S.tree = state.tree;
+  S.phase = state.phase;
+  S.total = state.tree.total;
+  S.mineCount = state.mine.length;
+  S.growth = state.growth;
+  S.lightAt = state.lightAt;
+  S.serverOffset = state.now - Date.now();
+  S.witnessed = state.tree.witnessed || S.witnessed;
+  S.treeFull = S.total >= MAX_SLOTS;
+
+  syncSceneForTree();
+  renderTreeChrome();
+
+  if (isLit()) {
+    if (S.reveal === 'idle') scheduleReveal({ initial: true });
+  } else {
+    tickClock();
+  }
+  if (S.wallOpen) renderWall();
+}
+
+function renderTreeChrome() {
+  if (!S.tree) return;
+  const tree = S.tree;
+  const lit = isLit();
+  const total = S.total;
+  const mine = S.mineCount;
+
+  setText(el.brandTitle, tree.title);
+  document.title = `${tree.title} · 把祝福挂上树`;
+  el.body.classList.toggle('is-lit', lit && S.reveal === 'done');
+  el.body.dataset.phase = S.phase;
+
+  setText(el.heroEyebrow, lit ? `${lightDateLabel()} · 已点亮` : '2026 · 平安夜');
+  setHeroTitle(lit, mine);
+  if (lit) {
+    if (el.heroSub) el.heroSub.replaceChildren(document.createTextNode(total > 0 ? `${total} 个祝福，一起亮着。` : '树亮了，还没有祝福。'));
+  } else if (mine > 0) {
+    setRich(el.heroSub, '你的祝福已经挂上去了。', '点亮之前，谁也看不到它——除了你。');
+  } else {
+    setText(el.heroSub, `写下你的祝福，${lightLabel(false)} 一起点亮。`);
+  }
+
+  setText(STAT_LABELS.total, lit ? '个祝福已点亮' : STAT_LABEL_DEFAULT.total);
+  setText(STAT_LABELS.growth, lit ? '树已点亮' : STAT_LABEL_DEFAULT.growth);
+  if (el.statTotal) el.statTotal.textContent = String(total);
+  if (el.statGrowth) el.statGrowth.textContent = `${Math.round(S.growth * 100)}%`;
+
+  if (el.heroStats) el.heroStats.hidden = lit;
+  if (el.heroNote) el.heroNote.hidden = lit || mine > 0;
+
+  let hangLabel = '挂一个祝福';
+  let hangMark = '✦';
+  let hangDisabled = false;
+  if (lit) {
+    hangLabel = '看看所有人的祝福';
+    hangMark = '';
+  } else if (mine >= 1) {
+    hangLabel = '看看这棵树';
+    hangMark = '';
+  } else if (S.treeFull) {
+    hangLabel = '这棵树已经挂满了';
+    hangMark = '';
+    hangDisabled = true;
+  } else if (S.lockedByServer) {
+    hangLabel = '祝福已经封存';
+    hangMark = '';
+    hangDisabled = true;
+  }
+  if (el.btnHang) {
+    setButtonLabel(el.btnHang, hangLabel, hangMark);
+    el.btnHang.disabled = hangDisabled;
+    el.btnHang.classList.toggle('is-disabled', hangDisabled);
+  }
+
+  if (el.btnWall) {
+    el.btnWall.hidden = lit || mine >= 1;
+    setButtonLabel(el.btnWall, '看看这棵树');
+  }
+
+  if (!lit && mine === 0) {
+    let note;
+    if (S.lockedByServer) note = '所有的祝福都已经封存了。12 月 24 日 20:00，回来一起点亮。';
+    else if (S.treeFull) note = '这棵树的 999 个挂位已经满了。12 月 24 日 20:00，回来看看它亮。';
+    else note = '点亮之前，只有你自己看得到你的祝福';
+    setText(el.heroNote, note);
+  }
+
+  if (el.hostBar) {
+    el.hostBar.hidden = !tree.isOwner;
+    if (tree.isOwner) setText(el.hostBarTitle, '这是你的树');
+  }
+
+  if (lit) {
+    if (el.heroCountdown) el.heroCountdown.hidden = true;
+    setText(el.topbarPhase, `已点亮 · ${total} 个祝福`);
+  }
+}
+
+function setHeroTitle(lit, mine) {
+  if (!el.heroTitle) return;
+  let lines;
+  if (lit) lines = ['祝福', '都亮了'];
+  else if (mine >= 1) lines = ['祝福', '挂好了'];
+  else lines = ['把祝福', '挂上树'];
+  const spans = lines.map((text) => {
+    const span = document.createElement('span');
+    span.textContent = text;
+    return span;
+  });
+  el.heroTitle.replaceChildren(...spans);
 }
 
 /* ------------------------------------------------------------------ *
@@ -521,12 +1093,9 @@ function refreshState({ silent = true } = {}) {
  * ------------------------------------------------------------------ */
 
 function sceneOrnamentList() {
-  if (!S.state) return [];
-  const source = S.state.ornaments.length
-    ? S.state.ornaments
-    : Array.isArray(S.state.wishes)
-    ? S.state.wishes
-    : [];
+  const state = S.treeState;
+  if (!state) return [];
+  const source = state.ornaments.length ? state.ornaments : Array.isArray(state.wishes) ? state.wishes : [];
   return source
     .filter((o) => o && o.shape && o.color)
     .map((o) => ({ id: String(o.id || ''), slot: Number(o.slot) || 0, shape: o.shape, color: o.color }));
@@ -544,22 +1113,23 @@ function ensureScene() {
   try {
     S.scene = new TreeScene(el.canvas, {
       mode: 'dark',
-      growth: S.state ? S.state.growth : 0,
+      growth: 0,
       onOrnamentClick: handleTreeOrnamentClick,
       reducedMotion: S.reducedMotion,
     });
     S.sceneMode = 'dark';
+    if (typeof window !== 'undefined') window.__treeScene = S.scene;
   } catch (err) {
     console.error('[tree] 初始化失败', err);
     S.scene = null;
   }
 }
 
-function syncScene() {
+function syncSceneForTree() {
   ensureScene();
-  if (!S.scene || !S.state) return;
+  if (!S.scene) return;
   try {
-    S.scene.setGrowth(S.state.growth);
+    S.scene.setGrowth(S.growth);
   } catch (err) {
     /* ignore */
   }
@@ -604,197 +1174,7 @@ function drawOrnament(canvas, shape, color, { zoom = 1, mode } = {}) {
     }
     TreeScene.drawPreview(canvas, { shape, color, size: w, mode: paintMode });
   } catch (err) {
-    /* 画不出来就把画布留空，不影响流程 */
-  }
-}
-
-/**
- * 站点显示名：
- *   - 发起人填了名字（hostName 非空字符串）→「小粉的圣诞树」
- *   - 没填 → 用服务端给的 site.title（默认「平安夜 · 祝福树」）
- */
-function siteDisplayTitle() {
-  const site = S.state && S.state.site;
-  if (!site) return DEFAULT_TITLE;
-  const hostName = typeof site.hostName === 'string' ? site.hostName.trim() : '';
-  if (hostName) return `${hostName}的圣诞树`;
-  return site.title || DEFAULT_TITLE;
-}
-
-/** 浏览器标签页标题：有发起人时带「· 把祝福挂上树」，没有则用站点名本身 */
-function siteDocumentTitle() {
-  const site = S.state && S.state.site;
-  const hostName = site && typeof site.hostName === 'string' ? site.hostName.trim() : '';
-  if (hostName) return `${hostName}的圣诞树 · 把祝福挂上树`;
-  return (site && site.title) || DEFAULT_TITLE;
-}
-
-/* ------------------------------------------------------------------ *
- * 首屏 / chrome
- * ------------------------------------------------------------------ */
-
-function markLoading(on) {
-  [el.statTotal, el.statGrowth].forEach((node) => {
-    if (node) node.classList.toggle('is-loading', Boolean(on));
-  });
-}
-
-function animateNumber(node, from, to, duration) {
-  if (!node) return;
-  const start = Number.isFinite(from) ? from : 0;
-  const end = Number.isFinite(to) ? to : 0;
-  const token = ++S.countUpToken;
-
-  if (S.reducedMotion || duration <= 0 || start === end) {
-    node.textContent = String(end);
-    return;
-  }
-  const started = performance.now();
-  const step = (t) => {
-    if (token !== S.countUpToken) return;
-    const p = clamp01((t - started) / duration);
-    const eased = 1 - Math.pow(1 - p, 3);
-    node.textContent = String(Math.round(start + (end - start) * eased));
-    if (p < 1) requestAnimationFrame(step);
-    else node.textContent = String(end);
-  };
-  requestAnimationFrame(step);
-}
-
-function applyState(data, { initial = false } = {}) {
-  const prev = S.state;
-  const prevPhase = prev ? prev.phase : null;
-  const prevTotal = prev ? prev.total : 0;
-
-  S.state = data;
-  S.phase = data.phase;
-  S.total = data.total;
-  S.mineCount = data.mine.length;
-  if (data.witnessed) S.witnessed = data.witnessed;
-
-  syncScene();
-  renderChrome({ animate: !initial && prevTotal !== data.total, prevTotal });
-
-  if (initial && isLit()) {
-    scheduleReveal({ initial: true });
-  } else if (!initial && isLit() && prevPhase !== 'lit') {
-    scheduleReveal({ initial: false });
-  }
-
-  if (!initial && S.wallOpen) renderWall();
-}
-
-function renderChrome({ animate = false, prevTotal = 0 } = {}) {
-  if (!S.state) return;
-  const lit = isLit();
-  const total = S.total;
-  const mine = S.mineCount;
-  const full = S.limitReached || total >= MAX_SLOTS;
-
-  setText(el.brandTitle, siteDisplayTitle());
-  document.body.classList.toggle('is-lit', lit && S.reveal === 'done');
-  document.body.dataset.phase = S.phase;
-
-  // 首屏 eyebrow / 标题 / 副标题 / 统计标签
-  setText(el.heroEyebrow, lit ? `${lightDateLabel()} · 已点亮` : '2026 · 平安夜');
-  setHeroTitle(lit, mine);
-  if (lit) {
-    // 点亮后首屏只留一行：N 个祝福，一起亮着。
-    setText(el.heroSub, total > 0 ? `${total} 个祝福，一起亮着。` : '树亮了，还没有祝福。');
-  } else if (mine > 0) {
-    setRich(el.heroSub, '你的祝福已经挂上去了。', '点亮之前，谁也看不到它——除了你。');
-  } else {
-    setRich(el.heroSub, '这棵树从今天开始长。', '挂上你的祝福，12 月 24 日 20:00，一起点亮。');
-  }
-  setText(STAT_LABELS.total, lit ? '个祝福已点亮' : STAT_LABEL_DEFAULT.total);
-  setText(STAT_LABELS.growth, lit ? '树已点亮' : STAT_LABEL_DEFAULT.growth);
-
-  // 点亮后这两块整块收掉（数字块 / 发起人与见证那句）；
-  // 点亮前已经挂过 1 条时，注脚也收掉（副标题已经说过同样的话，不再重复）
-  if (el.heroStats) el.heroStats.hidden = lit;
-  if (el.heroNote) el.heroNote.hidden = lit || mine >= MAX_WISHES;
-
-  if (animate) animateNumber(el.statTotal, prevTotal, total, 620);
-  else if (el.statTotal) el.statTotal.textContent = String(total);
-  if (el.statGrowth) {
-    el.statGrowth.textContent = `${Math.round(S.state.growth * 100)}%`;
-  }
-  markLoading(false);
-
-  // 主按钮：每人只能挂 1 个祝福
-  //   点亮前、还没挂过 → 挂一个祝福
-  //   点亮前、已经挂过 → 看看这棵树（开墙，和原 #btn-wall 一致）
-  //   点亮后 → 看看所有人的祝福
-  let hangLabel = '挂一个祝福';
-  let hangMark = '✦';
-  let hangDisabled = false;
-  if (lit) {
-    hangLabel = '看看所有人的祝福';
-    hangMark = '';
-  } else if (mine >= MAX_WISHES) {
-    hangLabel = '看看这棵树';
-    hangMark = '';
-  } else if (full) {
-    hangLabel = '树已经挂满 999 个祝福';
-    hangMark = '';
-    hangDisabled = true;
-  } else if (S.lockedByServer) {
-    hangLabel = '祝福已经封存';
-    hangMark = '';
-    hangDisabled = true;
-  }
-  if (el.btnHang) {
-    setButtonLabel(el.btnHang, hangLabel, hangMark);
-    el.btnHang.disabled = hangDisabled;
-    el.btnHang.classList.toggle('is-disabled', hangDisabled);
-  }
-
-  // 主按钮已经承担「看墙」时，不需要第二个同样功能的按钮
-  if (el.btnWall) {
-    el.btnWall.hidden = lit || mine >= MAX_WISHES;
-    setButtonLabel(el.btnWall, '看看这棵树');
-  }
-
-  // 注脚：点亮后 / 已经挂过 1 条时整条隐藏
-  if (!lit && mine < MAX_WISHES) {
-    let note;
-    if (S.lockedByServer) {
-      note = '所有的祝福都已经封存了。12 月 24 日 20:00，回来一起点亮。';
-    } else if (full) {
-      note = '这棵树的 999 个挂位已经满了。平安夜 20:00，回来看看它亮。';
-    } else {
-      note = '点亮之前，只有你自己看得到你的祝福';
-    }
-    setText(el.heroNote, note);
-  }
-
-  if (lit) {
-    if (el.heroCountdown) el.heroCountdown.hidden = true;
-    setText(el.topbarPhase, `已点亮 · ${total} 个祝福`);
-  }
-  document.title = siteDocumentTitle();
-}
-
-function setHeroTitle(lit, mine) {
-  if (!el.heroTitle) return;
-  let lines;
-  if (lit) lines = ['祝福', '都亮了'];
-  else if (mine >= MAX_WISHES) lines = ['祝福', '挂好了'];
-  else lines = ['把祝福', '挂上树'];
-  const spans = lines.map((text) => {
-    const span = document.createElement('span');
-    span.textContent = text;
-    return span;
-  });
-  el.heroTitle.replaceChildren(...spans);
-}
-
-function setRich(node, line1, line2) {
-  if (!node) return;
-  node.replaceChildren(document.createTextNode(line1));
-  if (line2) {
-    node.appendChild(document.createElement('br'));
-    node.appendChild(document.createTextNode(line2));
+    /* 画不出来不影响流程 */
   }
 }
 
@@ -815,7 +1195,6 @@ function countdownNodes(remain) {
   const hours = Math.floor((seconds % 86400) / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
   const secs = seconds % 60;
-
   const push = (num, unit) => {
     const b = document.createElement('b');
     b.textContent = typeof num === 'number' ? pad2(num) : String(num);
@@ -823,7 +1202,6 @@ function countdownNodes(remain) {
     span.textContent = unit;
     nodes.push(b, span);
   };
-
   if (days > 0) {
     push(days, '天');
     push(hours, '时');
@@ -849,7 +1227,7 @@ function shortCountdown(remain) {
 
 function updateCountdown(remain) {
   if (!el.heroCountdown) return;
-  if (isLit() || S.reveal !== 'idle' || S.lightTriggered) {
+  if (S.route !== 'tree' || isLit() || S.reveal !== 'idle' || S.lightTriggered) {
     el.heroCountdown.hidden = true;
     return;
   }
@@ -858,71 +1236,73 @@ function updateCountdown(remain) {
 }
 
 function tickClock() {
-  if (!S.state) return;
-  const now = serverNow();
-  const lightAt = S.state.site.lightAt;
-
-  if (!isLit()) {
-    if (!lightAt) return; // 服务端没给时间就不要倒计时/自动点亮
-    const remain = lightAt - now;
-    if (S.reveal !== 'idle') {
-      setText(el.topbarPhase, '正在点亮…');
-      updateCountdown(0);
-    } else {
-      setText(el.topbarPhase, `距点亮 ${shortCountdown(remain)}`);
-      updateCountdown(remain);
-    }
-    if (remain <= 0 && !S.lightTriggered) {
-      S.lightTriggered = true;
-      enterLightMode();
-    }
+  if (S.route !== 'tree' || !S.treeState) return;
+  if (isLit()) return;
+  const lightAt = S.lightAt || DEFAULT_LIGHT_AT;
+  const remain = lightAt - serverNow();
+  if (S.reveal !== 'idle') {
+    setText(el.topbarPhase, '正在点亮…');
+    updateCountdown(0);
+  } else {
+    setText(el.topbarPhase, `距点亮 ${shortCountdown(remain)}`);
+    updateCountdown(remain);
+  }
+  if (remain <= 0 && !S.lightTriggered) {
+    S.lightTriggered = true;
+    enterLightMode();
   }
 }
 
 /* ------------------------------------------------------------------ *
- * 揭幕
+ * 点亮揭幕
  * ------------------------------------------------------------------ */
 
 function scheduleReveal({ initial }) {
   if (S.reveal !== 'idle') return;
   S.reveal = 'pending';
-  runReveal({ initial }).catch((err) => {
+  const seq = S.routeSeq;
+  runReveal({ initial, seq }).catch((err) => {
     console.error('[reveal]', err);
+    if (seq !== S.routeSeq) return;
     S.reveal = 'done';
-    document.body.classList.remove('is-revealing');
-    el.reveal.hidden = true;
+    el.body.classList.remove('is-revealing');
+    if (el.reveal) el.reveal.hidden = true;
     openWall();
   });
 }
 
 async function enterLightMode() {
-  // 再和服务端确认一次（客户端时钟可能略快）
+  const seq = S.routeSeq;
   for (let i = 0; i < 6; i++) {
     try {
-      const data = await fetchState();
-      S.serverOffset = data.now - Date.now();
-      applyState(data);
-      if (data.phase === 'lit') break;
+      const state = await fetchTreeState(S.treeId);
+      if (seq !== S.routeSeq) return;
+      applyTreeState(state);
+      if (state.phase === 'lit') break;
     } catch (err) {
-      /* 网络抖一下，继续等 */
+      /* 网络抖一下继续等 */
     }
     await wait(900);
+    if (seq !== S.routeSeq) return;
   }
   scheduleReveal({ initial: false });
 }
 
 async function postWitness() {
+  if (!S.treeId) return null;
   for (let attempt = 0; attempt < 4; attempt++) {
+    const seq = S.routeSeq;
     try {
-      const data = await api('/api/witness', { method: 'POST' });
+      const data = await api(`/api/tree/${encodeURIComponent(S.treeId)}/witness`, { method: 'POST' });
+      if (seq !== S.routeSeq) return null;
       if (data && Number.isFinite(Number(data.ordinal))) {
         S.witnessOrdinal = Number(data.ordinal);
         if (Number.isFinite(Number(data.witnessed))) S.witnessed = Number(data.witnessed);
-        // 墙已经开着时，把「你是第 N 个…」补上
         if (S.wallOpen) updateWallHead();
       }
       return data || null;
     } catch (err) {
+      if (seq !== S.routeSeq) return null;
       if (err && err.code === 'LOCKED') {
         await wait(800);
         continue;
@@ -933,32 +1313,29 @@ async function postWitness() {
   return null;
 }
 
-async function runReveal({ initial }) {
+async function runReveal({ initial, seq }) {
   S.reveal = 'running';
   el.body.classList.add('is-revealing');
+  if (el.hostBar) el.hostBar.hidden = true;
 
   if (el.reveal) el.reveal.hidden = false;
   if (el.reveal) el.reveal.classList.remove('is-out');
-  setText(el.revealDate, `${lightLabel(true)}`);
+  setText(el.revealDate, lightLabel(true));
   setText(el.revealTitle, '点亮');
-  setText(
-    el.revealSub,
-    initial ? '所有的祝福，一起亮了' : '树亮了。所有封存的祝福，在这一刻打开。'
-  );
+  setText(el.revealSub, initial ? '所有的祝福，一起亮了' : '树亮了。所有封存的祝福，在这一刻打开。');
   if (el.revealWitness) {
     el.revealWitness.hidden = true;
     el.revealWitness.textContent = '';
   }
 
   const witnessPromise = postWitness();
-
   const duration = S.reducedMotion ? 1200 : initial ? 3000 : 9000;
+
   let skipped = false;
   let resolveSkip = null;
   const skipPromise = new Promise((resolve) => {
     resolveSkip = resolve;
   });
-
   const onSkip = () => {
     skipped = true;
     try {
@@ -973,15 +1350,15 @@ async function runReveal({ initial }) {
   let revealPromise = Promise.resolve();
   try {
     if (S.scene) revealPromise = S.scene.playReveal({ duration });
-    else S.sceneMode = 'lit';
   } catch (err) {
     revealPromise = Promise.resolve();
   }
 
   await Promise.race([revealPromise.catch(() => {}), skipPromise]);
+  if (seq !== S.routeSeq) return;
 
-  // 见证序号（等它一下，但不阻塞太久）
   const witness = await Promise.race([witnessPromise, wait(1400)]);
+  if (seq !== S.routeSeq) return;
   const ordinal = witness && Number.isFinite(Number(witness.ordinal)) ? Number(witness.ordinal) : 0;
   const witnessed = witness && Number.isFinite(Number(witness.witnessed)) ? Number(witness.witnessed) : S.witnessed;
   if (el.revealWitness) {
@@ -996,23 +1373,21 @@ async function runReveal({ initial }) {
     }
   }
 
-  if (!skipped) {
-    await wait(S.reducedMotion ? 0 : initial ? 900 : 1500);
-  } else {
-    await wait(120);
-  }
+  if (!skipped) await wait(S.reducedMotion ? 0 : initial ? 900 : 1500);
+  else await wait(120);
+  if (seq !== S.routeSeq) return;
 
   if (el.reveal) {
     el.reveal.classList.add('is-out');
     await wait(S.reducedMotion ? 40 : EASE_FALLBACK);
     el.reveal.hidden = true;
   }
+  if (seq !== S.routeSeq) return;
 
   S.phase = 'lit';
   S.reveal = 'done';
   el.body.classList.remove('is-revealing');
   el.body.classList.add('is-lit');
-
   try {
     if (S.scene) {
       S.scene.setMode('lit');
@@ -1023,23 +1398,22 @@ async function runReveal({ initial }) {
   }
 
   try {
-    const data = await fetchState();
-    S.serverOffset = data.now - Date.now();
-    applyState(data);
+    const state = await fetchTreeState(S.treeId);
+    if (seq !== S.routeSeq) return;
+    applyTreeState(state);
   } catch (err) {
     /* 用现有数据 */
   }
-  renderChrome();
-
-  // 揭幕期间用户可能还开着别的弹层，先收掉再进祝福墙
-  ['composer', 'result', 'info', 'share-modal'].forEach((name) => {
+  if (seq !== S.routeSeq) return;
+  renderTreeChrome();
+  ['composer', 'result', 'info', 'share-modal', 'share-done'].forEach((name) => {
     if (isOverlayOpen(name)) closeOverlay(name);
   });
   openWall();
 }
 
 /* ------------------------------------------------------------------ *
- * 弹层管理 / 焦点 / 滚动锁
+ * 弹层 / 焦点 / 滚动锁
  * ------------------------------------------------------------------ */
 
 const OVERLAY_FOCUS = {
@@ -1047,17 +1421,13 @@ const OVERLAY_FOCUS = {
     const first = el.pickerShapes ? el.pickerShapes.querySelector('button') : null;
     return canHover() ? el.wishInput : first || el.btnSubmit;
   },
-  result: () => el.btnShareCard,
-  info: () => {
-    const node = el.info ? el.info.querySelector('.modal-close') : null;
-    return node;
-  },
-  'share-modal': () => {
-    const node = el.shareModal ? el.shareModal.querySelector('.btn') : null;
-    return node;
-  },
+  result: () => el.btnPlant || el.btnShareCard,
+  'share-done': () => el.btnCopyShare,
+  info: () => (el.info ? el.info.querySelector('.modal-close') : null),
+  'share-modal': () => (el.shareModal ? el.shareModal.querySelector('.btn') : null),
   wall: () => el.btnWallBack,
 };
+
 function overlayEl(name) {
   return byId(name);
 }
@@ -1072,8 +1442,7 @@ function topOverlay() {
 
 function openOverlay(name) {
   const node = overlayEl(name);
-  if (!node) return;
-  if (isOverlayOpen(name)) return;
+  if (!node || isOverlayOpen(name)) return;
 
   const prevFocus = document.activeElement;
   node.hidden = false;
@@ -1084,11 +1453,8 @@ function openOverlay(name) {
     el.body.classList.add('is-wall-open');
     S.wallOpen = true;
   }
-  if (name === 'share-modal') {
-    el.body.classList.add('is-share-open');
-  }
+  if (name === 'share-modal') el.body.classList.add('is-share-open');
 
-  // 焦点管理
   let target = null;
   try {
     const picker = OVERLAY_FOCUS[name];
@@ -1097,7 +1463,6 @@ function openOverlay(name) {
     target = null;
   }
   if (!target) target = node.querySelector('button, [href], input, textarea, [tabindex]');
-  // 移动端打开墙时不要给「回到树」画焦点环：焦点给墙容器，键盘 Tab 仍然从返回键开始
   if (name === 'wall' && !canHover() && el.wall) {
     el.wall.setAttribute('tabindex', '-1');
     target = el.wall;
@@ -1142,6 +1507,15 @@ function closeOverlay(name) {
   }
 }
 
+function closeAllOverlays() {
+  while (S.overlayStack.length) {
+    const top = topOverlay();
+    closeOverlay(top.name);
+  }
+  S.wallOpen = false;
+  el.body.classList.remove('is-wall-open', 'is-locked', 'is-share-open');
+}
+
 function trapFocus(event) {
   const top = topOverlay();
   if (!top) return;
@@ -1158,7 +1532,6 @@ function trapFocus(event) {
   const first = focusables[0];
   const last = focusables[focusables.length - 1];
   const active = document.activeElement;
-
   if (event.shiftKey) {
     if (active === first || !top.node.contains(active)) {
       event.preventDefault();
@@ -1168,57 +1541,6 @@ function trapFocus(event) {
     event.preventDefault();
     first.focus();
   }
-}
-
-/* ------------------------------------------------------------------ *
- * Toast
- * ------------------------------------------------------------------ */
-
-function toast(message, type) {
-  if (!el.toast) return;
-  el.toast.textContent = String(message);
-  el.toast.hidden = false;
-  el.toast.classList.toggle('is-error', type === 'error');
-  // 重新触发入场动画
-  el.toast.style.animation = 'none';
-  void el.toast.offsetWidth;
-  el.toast.style.animation = '';
-  clearTimeout(S.toastTimer);
-  S.toastTimer = setTimeout(() => {
-    el.toast.hidden = true;
-  }, type === 'error' ? 3800 : 3000);
-}
-
-/* ------------------------------------------------------------------ *
- * 首屏错误
- * ------------------------------------------------------------------ */
-
-function clearBootError() {
-  const node = byId('boot-error');
-  if (node && node.parentNode) node.parentNode.removeChild(node);
-}
-
-function showBootError(err) {
-  clearBootError();
-  const box = document.createElement('div');
-  box.className = 'hero-error';
-  box.id = 'boot-error';
-
-  const text = document.createElement('p');
-  text.textContent = `还没连上这棵树：${(err && err.message) || '网络不太顺'}`;
-  const retry = document.createElement('button');
-  retry.type = 'button';
-  retry.className = 'btn btn-ghost btn-sm';
-  retry.textContent = '重新连接';
-  retry.addEventListener('click', () => {
-    retry.disabled = true;
-    retry.textContent = '连接中…';
-    boot({ retry: true });
-  });
-
-  box.appendChild(text);
-  box.appendChild(retry);
-  el.hero.appendChild(box);
 }
 
 /* ------------------------------------------------------------------ *
@@ -1243,12 +1565,10 @@ function buildPickers() {
       canvas.className = 'pick-canvas';
       canvas.setAttribute('aria-hidden', 'true');
       btn.appendChild(canvas);
-
       const label = document.createElement('span');
       label.className = 'pick-label';
       label.textContent = SHAPE_LABELS[shape] || shape;
       btn.appendChild(label);
-
       btn.addEventListener('click', () => selectShape(shape));
       el.pickerShapes.appendChild(btn);
     });
@@ -1267,12 +1587,10 @@ function buildPickers() {
       btn.setAttribute('aria-checked', 'false');
       btn.setAttribute('aria-label', COLOR_LABELS[color] || color);
       btn.title = COLOR_LABELS[color] || color;
-
       const dot = document.createElement('span');
       dot.className = 'pick-dot';
       dot.setAttribute('aria-hidden', 'true');
       btn.appendChild(dot);
-
       btn.addEventListener('click', () => selectColor(color));
       el.pickerColors.appendChild(btn);
     });
@@ -1306,8 +1624,7 @@ function drawShapePreviews() {
 
 function updatePickerShapes() {
   if (!el.pickerShapes) return;
-  const buttons = el.pickerShapes.querySelectorAll('.pick-shape');
-  buttons.forEach((btn) => {
+  el.pickerShapes.querySelectorAll('.pick-shape').forEach((btn) => {
     const active = btn.dataset.shape === S.selectedShape;
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-checked', active ? 'true' : 'false');
@@ -1316,8 +1633,7 @@ function updatePickerShapes() {
 
 function updatePickerColors() {
   if (!el.pickerColors) return;
-  const buttons = el.pickerColors.querySelectorAll('.pick-color');
-  buttons.forEach((btn) => {
+  el.pickerColors.querySelectorAll('.pick-color').forEach((btn) => {
     const active = btn.dataset.color === S.selectedColor;
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-checked', active ? 'true' : 'false');
@@ -1326,31 +1642,16 @@ function updatePickerColors() {
 
 function updatePreview() {
   if (!el.ornamentPreview) return;
-  drawOrnament(el.ornamentPreview, S.selectedShape, S.selectedColor, {
-    mode: 'dark',
-  });
-}
-
-function randomizeSelection() {
-  S.selectedShape = SHAPES[Math.floor(Math.random() * SHAPES.length)];
-  S.selectedColor = COLORS[Math.floor(Math.random() * COLORS.length)];
-  updatePickerShapes();
-  updatePickerColors();
-  updatePreview();
+  drawOrnament(el.ornamentPreview, S.selectedShape, S.selectedColor, { mode: 'dark' });
 }
 
 /* ------------------------------------------------------------------ *
  * 挂祝福
  * ------------------------------------------------------------------ */
 
-/**
- * 首屏主按钮：
- *   点亮前、还没挂过 → 挂祝福
- *   点亮前、已经挂过（每人 1 条）→ 打开愿望墙
- *   点亮后 → 看所有人的祝福
- */
 function handlePrimaryAction() {
-  if (isLit() || S.mineCount >= MAX_WISHES) {
+  if (!isTreePage()) return;
+  if (isLit() || S.mineCount >= 1) {
     openWall();
     return;
   }
@@ -1358,25 +1659,20 @@ function handlePrimaryAction() {
 }
 
 function openComposer() {
-  if (!S.state) {
-    toast('还没连上这棵树，稍等一下再试', 'error');
-    return;
-  }
+  if (!isTreePage()) return;
   if (isOverlayOpen('composer')) return;
-
-  if (S.mineCount >= MAX_WISHES) {
-    toast(`每人只能挂 ${MAX_WISHES} 个祝福`);
+  if (S.mineCount >= 1) {
+    toast('每棵树，每人只能写 1 个祝福');
     return;
   }
   if (S.lockedByServer) {
     toast('祝福已经封存了');
     return;
   }
-  if (S.limitReached || S.total >= MAX_SLOTS) {
-    toast('这棵树的 999 个挂位已经满了，抱歉');
+  if (S.treeFull) {
+    toast('这棵树的 999 个挂位已经满了');
     return;
   }
-
   if (!S.selectedShape) S.selectedShape = 'ball';
   if (!S.selectedColor) S.selectedColor = 'gold';
   updatePickerShapes();
@@ -1399,8 +1695,7 @@ function renderComposerQuota() {
     if (submit && submit.parentNode === panel) panel.insertBefore(node, submit);
     else panel.appendChild(node);
   }
-  // 每人只能挂 1 个祝福，配额文案固定
-  node.textContent = `每人只能挂 ${MAX_WISHES} 个祝福`;
+  node.textContent = '每棵树，每人只能写 1 个祝福';
 }
 
 function updateWishCount() {
@@ -1420,35 +1715,27 @@ function resetComposerForm() {
 
 function wishErrorMessage(err) {
   const code = err && err.code;
-  if (code === 'LIMIT_REACHED') {
-    return `每人只能挂 ${MAX_WISHES} 个祝福`;
+  if (code === 'LIMIT_REACHED') return '每棵树，每人只能写 1 个祝福';
+  if (code === 'TREE_FULL') {
+    S.treeFull = true;
+    return '这棵树的 999 个挂位已经满了';
   }
   if (code === 'LOCKED') {
     S.lockedByServer = true;
     return '祝福已经封存。12 月 24 日 20:00，整棵树会一起亮。';
   }
-  if (code === 'RATE_LIMITED') {
-    return '挂得有点快，歇一会儿再试';
-  }
-  if (code === 'BAD_INPUT') {
-    return (err && err.message) || '这句话好像不太合适，换个说法试试';
-  }
-  if (code === 'UNAUTHORIZED') {
-    return '身份好像出了问题，刷新一下页面再挂';
-  }
-  if (code === 'NETWORK' || code === 'TIMEOUT') {
-    return (err && err.message) || '网络好像断了，再试一次';
-  }
+  if (code === 'NOT_FOUND') return '这棵树找不到了，回入口看看别的树吧';
+  if (code === 'RATE_LIMITED') return '写得有点快，歇一会儿再试';
+  if (code === 'BAD_INPUT') return (err && err.message) || '这句话好像不太合适，换个说法试试';
+  if (code === 'UNAUTHORIZED') return '身份好像出了问题，刷新一下页面再试';
+  if (code === 'NETWORK' || code === 'TIMEOUT') return (err && err.message) || '网络好像断了，再试一次';
   return (err && err.message) || '没挂上去，再试一次';
 }
 
 async function submitWish() {
   if (S.submitting) return;
-  if (!S.state) {
-    toast('还没连上这棵树，稍等一下再试', 'error');
-    return;
-  }
-  if (Date.now() - S.lastSubmitAt < 900) return; // 同一秒内的重复点击直接吞掉
+  if (!isTreePage()) return;
+  if (Date.now() - S.lastSubmitAt < 900) return;
 
   const wish = (el.wishInput ? el.wishInput.value : '').trim();
   const name = (el.nameInput ? el.nameInput.value : '').trim();
@@ -1466,85 +1753,62 @@ async function submitWish() {
     toast(`署名最多 ${NAME_MAX} 个字`);
     return;
   }
-  if (S.lockedByServer) {
-    toast('祝福已经封存了');
-    return;
-  }
-  if (S.mineCount >= MAX_WISHES) {
-    toast(`每人只能挂 ${MAX_WISHES} 个祝福`);
+  if (S.mineCount >= 1) {
+    toast('每棵树，每人只能写 1 个祝福');
     return;
   }
 
   S.submitting = true;
   S.lastSubmitAt = Date.now();
+  const seq = S.routeSeq;
   const from = centerOf(el.btnSubmit) || centerOf(el.btnHang);
   setBusy(el.btnSubmit, true, '挂上树…');
 
   try {
-    const data = await api('/api/wish', {
+    const data = await api(`/api/tree/${encodeURIComponent(S.treeId)}/wish`, {
       method: 'POST',
-      body: {
-        wish,
-        name,
-        shape: S.selectedShape,
-        color: S.selectedColor,
-      },
+      body: { wish, name, shape: S.selectedShape, color: S.selectedColor },
     });
-
+    if (seq !== S.routeSeq) return;
     const ornament = data && data.ornament && typeof data.ornament === 'object' ? data.ornament : null;
-    const newTotal = Number.isFinite(Number(data && data.total))
-      ? Number(data.total)
-      : S.total + 1;
-    const newMineCount = Number.isFinite(Number(data && data.mineCount))
-      ? Number(data.mineCount)
-      : S.mineCount + 1;
+    const newTotal = Number.isFinite(Number(data && data.total)) ? Number(data.total) : S.total + 1;
 
-    // 先在本地把数补上，避免等 refresh 时界面跳一下
     S.total = newTotal;
-    S.mineCount = newMineCount;
-    if (S.state) {
-      S.state.total = newTotal;
-      if (ornament) {
-        const mineEntry = {
-          id: ornament.id,
-          slot: ornament.slot,
-          shape: ornament.shape,
-          color: ornament.color,
-          at: ornament.at,
-          wish,
-          name,
-        };
-        S.state.mine = [mineEntry].concat(S.state.mine);
-        S.state.ornaments = S.state.ornaments.concat([
-          {
+    S.mineCount = 1;
+    if (S.treeState) {
+      S.treeState.tree.total = newTotal;
+      const mineEntry = ornament
+        ? {
             id: ornament.id,
             slot: ornament.slot,
             shape: ornament.shape,
             color: ornament.color,
             at: ornament.at,
-          },
+            wish,
+            name,
+          }
+        : { id: 'o_local', slot: newTotal - 1, shape: S.selectedShape, color: S.selectedColor, at: Date.now(), wish, name };
+      S.treeState.mine = [mineEntry];
+      if (ornament) {
+        S.treeState.ornaments = S.treeState.ornaments.concat([
+          { id: ornament.id, slot: ornament.slot, shape: ornament.shape, color: ornament.color, at: ornament.at },
         ]);
-        // 同步签名，refresh 回来时就不会把整棵树重排一遍
-        S.ornSig = ornSignature(sceneOrnamentList());
       }
+      S.ornSig = ornSignature(sceneOrnamentList());
     }
 
     closeOverlay('composer');
     resetComposerForm();
 
-    if (ornament) {
-      if (Number(ornament.slot) > MAX_SLOTS - 1) {
-        toast('树上的挂位已经满了，这个祝福可能挂不上');
+    if (ornament && S.scene) {
+      try {
+        await S.scene.addOrnament(ornament, from ? { from } : undefined);
+      } catch (err) {
+        console.error('[tree] addOrnament', err);
       }
-      if (S.scene) {
-        try {
-          await S.scene.addOrnament(ornament, from ? { from } : undefined);
-        } catch (err) {
-          console.error('[tree] addOrnament', err);
-        }
-      }
-      S.ornSig = ornSignature(sceneOrnamentList());
     }
+    if (seq !== S.routeSeq) return;
+    S.ornSig = ornSignature(sceneOrnamentList());
 
     showResult({
       no: newTotal,
@@ -1552,21 +1816,22 @@ async function submitWish() {
       name,
       shape: (ornament && ornament.shape) || S.selectedShape,
       color: (ornament && ornament.color) || S.selectedColor,
-      at: ornament && ornament.at,
     });
-
-    renderChrome();
-    refreshState({ silent: true });
+    renderTreeChrome();
+    refreshTreeSilently();
   } catch (err) {
-    S.lastSubmitAt = 0; // 失败后允许马上重试
-    // 业务错误（封存/超限/限流/参数）只提示，不当作异常刷控制台
+    if (seq !== S.routeSeq) return;
     const expected =
-      err && ['BAD_INPUT', 'LOCKED', 'LIMIT_REACHED', 'RATE_LIMITED', 'UNAUTHORIZED'].includes(err.code);
+      err && ['BAD_INPUT', 'LOCKED', 'LIMIT_REACHED', 'TREE_FULL', 'RATE_LIMITED', 'UNAUTHORIZED', 'NOT_FOUND'].includes(err.code);
     if (expected) console.warn('[wish]', err.code, err.message);
     else console.error('[wish]', err);
     toast(wishErrorMessage(err), 'error');
-    renderChrome(); // 上限 / 封存等状态会改变 CTA
-    if (err && err.code === 'LOCKED') closeOverlay('composer');
+    renderTreeChrome();
+    if (err && (err.code === 'LOCKED' || err.code === 'LIMIT_REACHED' || err.code === 'TREE_FULL')) closeOverlay('composer');
+    if (err && err.code === 'NOT_FOUND') {
+      S.pendingLandingError = '这棵树找不到了，回入口重新种一棵吧。';
+      navigate('/', { replace: true });
+    }
   } finally {
     S.submitting = false;
     setBusy(el.btnSubmit, false);
@@ -1577,29 +1842,46 @@ async function submitWish() {
  * 结果页 / 分享卡
  * ------------------------------------------------------------------ */
 
-function showResult({ no, wish, name, shape, color, at }) {
-  S.currentResult = { no, wish, name, shape, color, at };
+function showResult({ no, wish, name, shape, color }) {
+  S.currentResult = { no, wish, name, shape, color };
   setText(el.resultNo, String(no));
   setText(el.resultWish, wish);
   if (el.resultKicker) setText(el.resultKicker, isLit() ? '祝福已点亮' : '祝福已封存');
-  setText(
-    el.resultMeta,
-    isLit() ? `已点亮 · ${lightLabel(false)}` : `${lightLabel(false)} · 一起点亮`
-  );
+  setText(el.resultMeta, isLit() ? `已点亮 · ${lightLabel(false)}` : `${lightLabel(false)} · 一起点亮`);
   drawOrnament(el.resultOrnament, shape, color, { mode: isLit() ? 'lit' : 'dark' });
-  if (el.btnShareCard) setButtonLabel(el.btnShareCard, isLit() ? '生成我的祝福卡' : '生成我的封存卡');
+  if (el.btnShareCard) setButtonLabel(el.btnShareCard, '保存我的祝福卡');
+
+  const owner = Boolean(S.tree && S.tree.isOwner);
+  if (el.btnPlant) {
+    if (owner) {
+      el.btnPlant.hidden = true;
+    } else if (S.myTree && S.myTree.id) {
+      el.btnPlant.hidden = false;
+      setButtonLabel(el.btnPlant, '去看看我的树');
+    } else {
+      el.btnPlant.hidden = false;
+      setButtonLabel(el.btnPlant, '我也种一棵树');
+    }
+  }
   openOverlay('result');
 }
 
-async function openShareCard() {
-  if (!S.currentResult) return;
-  if (!el.shareImg) return;
+function handlePlantClick() {
+  closeOverlay('result');
+  if (S.tree && S.tree.isOwner) return;
+  if (S.myTree && S.myTree.id) {
+    navigate(`/t/${S.myTree.id}`);
+  } else {
+    navigate('/');
+  }
+}
 
+async function openShareCard() {
+  if (!S.currentResult || !el.shareImg) return;
   setBusy(el.btnShareCard, true, '正在生成…');
   await wait(40);
-
   try {
-    const site = S.state ? S.state.site : { title: DEFAULT_TITLE, hostName: '', lightAt: 0 };
+    const treeTitle = S.tree ? S.tree.title : '一棵圣诞树';
     const dataURL = renderShareCard({
       wish: S.currentResult.wish,
       name: S.currentResult.name,
@@ -1607,23 +1889,20 @@ async function openShareCard() {
       color: S.currentResult.color,
       no: S.currentResult.no,
       phase: isLit() ? 'lit' : 'growing',
-      siteTitle: siteDisplayTitle(),
+      siteTitle: treeTitle,
       hostName: '',
-      lightAt: site.lightAt,
+      lightAt: S.lightAt,
       total: S.total,
     });
-
     await loadImage(el.shareImg, dataURL);
     el.shareImg.setAttribute('draggable', 'false');
     openOverlay('share-modal');
   } catch (err) {
     console.error('[share]', err);
-    toast('分享卡没生成出来，再点一次试试', 'error');
+    toast('祝福卡没生成出来，再点一次试试', 'error');
   } finally {
     setBusy(el.btnShareCard, false);
-    if (el.btnShareCard) {
-      setButtonLabel(el.btnShareCard, isLit() ? '生成我的祝福卡' : '生成我的封存卡');
-    }
+    if (el.btnShareCard) setButtonLabel(el.btnShareCard, '保存我的祝福卡');
   }
 }
 
@@ -1650,44 +1929,35 @@ function loadImage(img, src) {
  * ------------------------------------------------------------------ */
 
 function openWall() {
+  if (!isTreePage()) return;
   if (!isOverlayOpen('wall')) {
-    S.wallNeedsSkeleton = !S.state;
-    renderWall({ skeleton: S.wallNeedsSkeleton });
+    renderWall({ skeleton: !S.treeState });
     openOverlay('wall');
   } else {
     renderWall();
   }
-  // 打开时静默拉一次最新数据（微信返回 / 别人刚挂都能同步）
-  refreshState({ silent: true }).then((data) => {
-    if (!data && !S.state) {
-      S.wallNeedsSkeleton = false;
-      renderWall();
-    }
+  refreshTreeSilently().then(() => {
+    if (S.wallOpen) renderWall();
   });
 }
 
 function wallItems() {
-  if (!S.state) return [];
-  const phase = S.phase;
-  const mine = S.state.mine;
+  const state = S.treeState;
+  if (!state) return [];
+  const mine = state.mine;
   const mineIds = new Set(mine.map((o) => String(o.id || '')));
-
-  if (phase === 'growing') {
+  if (!isLit()) {
     const mineList = mine
       .slice()
       .sort((a, b) => (Number(b.slot) || 0) - (Number(a.slot) || 0))
       .map((orn) => ({ kind: 'mine', orn }));
-    const others = S.state.ornaments
+    const others = state.ornaments
       .filter((orn) => !mineIds.has(String(orn.id || '')))
       .sort((a, b) => (Number(a.slot) || 0) - (Number(b.slot) || 0))
       .map((orn) => ({ kind: 'locked', orn }));
     return mineList.concat(others);
   }
-
-  const source =
-    Array.isArray(S.state.wishes) && S.state.wishes.length
-      ? S.state.wishes
-      : S.state.ornaments;
+  const source = Array.isArray(state.wishes) && state.wishes.length ? state.wishes : state.ornaments;
   return source
     .slice()
     .sort((a, b) => (Number(a.slot) || 0) - (Number(b.slot) || 0))
@@ -1695,16 +1965,14 @@ function wallItems() {
 }
 
 function updateWallHead() {
-  if (!S.state) return;
+  if (!S.treeState) return;
   const lit = isLit();
   const total = S.total;
   const mine = S.mineCount;
-
   setText(el.wallCount, lit ? `${total} 个祝福 · 全部打开` : `${total} 个祝福`);
   setText(el.wallKicker, lit ? `${lightLabel(true)} · 已点亮` : '封存中的祝福');
   setText(el.wallTitle, lit ? '所有的祝福都亮了' : '祝福都在这里');
   if (lit) {
-    // 日期在 kicker、总数在右上角，这里只留见证这一句（没有就隐藏）
     let witness = '';
     if (S.witnessOrdinal) witness = `你是第 ${S.witnessOrdinal} 个看到它亮起来的人。`;
     else if (S.witnessed > 0) witness = `已经有 ${S.witnessed} 个人回来看过了。`;
@@ -1719,10 +1987,7 @@ function updateWallHead() {
         ? '你的祝福在最前面，只有你自己能看到它写了什么。12 月 24 日 20:00，全部打开。'
         : '点亮之前，每个人的祝福都封在自己那一格里。12 月 24 日 20:00，全部打开。'
     );
-    setText(
-      el.wallFoot,
-      total > 0 ? '点亮之后，这里会写满名字和祝福。' : '点亮之后，这里会写满名字和祝福。'
-    );
+    setText(el.wallFoot, '点亮之后，这里会写满名字和祝福。');
   }
 }
 
@@ -1730,20 +1995,15 @@ function renderWall({ skeleton = false } = {}) {
   if (!el.wallGrid) return;
   const token = ++S.wallToken;
   el.wallGrid.replaceChildren();
-
   if (S.iconObserver) {
     S.iconObserver.disconnect();
     S.iconObserver = null;
   }
-
   updateWallHead();
 
-  if (!S.state) {
-    if (skeleton) {
-      renderSkeletonCards(6);
-    } else {
-      renderWallError();
-    }
+  if (!S.treeState) {
+    if (skeleton) renderSkeletonCards(6);
+    else renderWallError();
     return;
   }
 
@@ -1759,9 +2019,7 @@ function renderWall({ skeleton = false } = {}) {
     if (token !== S.wallToken) return;
     const frag = document.createDocumentFragment();
     const end = Math.min(items.length, index + CHUNK);
-    for (; index < end; index++) {
-      frag.appendChild(createWishCard(items[index], index));
-    }
+    for (; index < end; index++) frag.appendChild(createWishCard(items[index], index));
     el.wallGrid.appendChild(frag);
     if (index < items.length) {
       requestAnimationFrame(step);
@@ -1786,7 +2044,6 @@ function createWishCard(item, index) {
 
   const head = document.createElement('div');
   head.className = 'wish-head';
-
   const canvas = document.createElement('canvas');
   canvas.className = 'wish-icon';
   canvas.width = 96;
@@ -1802,7 +2059,6 @@ function createWishCard(item, index) {
     text.className = 'wish-text';
     text.textContent = '??? 的祝福';
     card.appendChild(text);
-
     const lock = document.createElement('div');
     lock.className = 'wish-lock';
     lock.appendChild(lockSvg());
@@ -1885,7 +2141,6 @@ function observeCardIcons() {
   if (!el.wallGrid) return;
   const canvases = Array.from(el.wallGrid.querySelectorAll('canvas[data-shape]'));
   if (!canvases.length) return;
-
   const draw = (canvas) => {
     if (!canvas || canvas.dataset.drawn) return;
     canvas.dataset.drawn = '1';
@@ -1894,12 +2149,10 @@ function observeCardIcons() {
       mode: isLit() ? 'lit' : 'dark',
     });
   };
-
   if (typeof IntersectionObserver !== 'function') {
     canvases.forEach(draw);
     return;
   }
-
   S.iconObserver = new IntersectionObserver(
     (entries) => {
       entries.forEach((entry) => {
@@ -1944,16 +2197,11 @@ function renderWallEmpty() {
   const box = document.createElement('div');
   box.className = 'wall-empty';
   const title = document.createElement('b');
-  title.textContent = isLit() ? '树上还没有祝福' : '还没有人挂上祝福';
+  title.textContent = '这棵树上还没有祝福';
   box.appendChild(title);
   box.appendChild(document.createElement('br'));
-  box.appendChild(
-    document.createTextNode(
-      isLit() ? '这棵树亮了，但还没有人留下话。' : '你可以是第一个，让这棵树先有一点点光。'
-    )
-  );
-
-  if (!isLit() && !S.lockedByServer && S.mineCount < MAX_WISHES) {
+  box.appendChild(document.createTextNode(isLit() ? '树亮了，但还没有人留下话。' : '写下第一句祝福，让这棵树有一点光。'));
+  if (!isLit() && !S.lockedByServer && !S.treeFull && S.mineCount < 1) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'btn btn-primary btn-sm';
@@ -1986,9 +2234,9 @@ function renderWallError() {
     btn.disabled = true;
     btn.textContent = '加载中…';
     renderWall({ skeleton: true });
-    refreshState({ silent: true }).then((data) => {
-      S.wallNeedsSkeleton = false;
-      if (!data && !S.state) {
+    refreshTreeSilently().then(() => {
+      if (S.treeState) renderWall();
+      else {
         S.wallToken++;
         el.wallGrid.replaceChildren();
         renderWallError();
@@ -2002,8 +2250,7 @@ function renderWallError() {
 function findCard(id) {
   if (!el.wallGrid) return null;
   const target = String(id);
-  const cards = el.wallGrid.querySelectorAll('.wish-card[data-id]');
-  for (const card of cards) {
+  for (const card of el.wallGrid.querySelectorAll('.wish-card[data-id]')) {
     if (card.dataset.id === target) return card;
   }
   return null;
@@ -2022,11 +2269,6 @@ function tryScrollPending() {
   }
 }
 
-/**
- * 树上点挂饰 → 墙里高亮对应卡片。
- * openWall() 之后 refreshState() 会再渲染一次墙，卡片会被整体替换，
- * 所以 pendingFlashId 在短时间内保留：每次 renderWall 完成都重新贴 .is-flash。
- */
 function applyPendingFlash() {
   const id = S.pendingFlashId;
   if (!id) return;
@@ -2051,24 +2293,103 @@ function scrollToWishCard(id) {
   if (!isOverlayOpen('wall')) openWall();
   S.pendingScrollId = id;
   requestAnimationFrame(() => tryScrollPending());
-  // 卡片是分块渲染的，稍后再试两次
   setTimeout(() => tryScrollPending(), 220);
   setTimeout(() => tryScrollPending(), 600);
 }
 
 function handleTreeOrnamentClick(id) {
-  if (!isLit()) return;
-  if (!id) return;
-  // 墙会因为 openWall 后的 refreshState 再渲染一次，高亮交给 applyPendingFlash 重贴
+  if (!isLit() || !id) return;
   S.pendingFlashId = String(id);
   scrollToWishCard(S.pendingFlashId);
 }
 
 /* ------------------------------------------------------------------ *
- * 事件绑定
+ * 静默刷新
+ * ------------------------------------------------------------------ */
+
+function refreshTreeSilently() {
+  if (S.route !== 'tree' || !S.treeId) return Promise.resolve(null);
+  const seq = S.routeSeq;
+  const id = S.treeId;
+  return fetchTreeState(id)
+    .then((state) => {
+      if (seq !== S.routeSeq) return null;
+      applyTreeState(state);
+      return state;
+    })
+    .catch(() => null);
+}
+
+function refreshMyTreeSilently() {
+  const seq = S.routeSeq;
+  return fetchMyTree().then((result) => {
+    if (seq !== S.routeSeq) return null;
+    S.myTree = result.tree || null;
+    if (S.route === 'landing') {
+      if (S.myTree) {
+        fillMyTreeCard(S.myTree);
+      } else {
+        if (el.myTreeCard) el.myTreeCard.hidden = true;
+        setLandingCopy(false);
+        if (el.landingForm) el.landingForm.hidden = false;
+      }
+    }
+    return S.myTree;
+  });
+}
+
+function refreshCurrentRoute() {
+  if (S.route === 'landing') refreshMyTreeSilently();
+  else if (S.route === 'tree') refreshTreeSilently();
+}
+
+/* ------------------------------------------------------------------ *
+ * 事件
  * ------------------------------------------------------------------ */
 
 function bindEvents() {
+  if (el.landingForm) {
+    el.landingForm.addEventListener('submit', (event) => createTree(event));
+  } else if (el.btnCreateTree) {
+    el.btnCreateTree.addEventListener('click', (event) => createTree(event));
+  }
+
+  if (el.btnCopyMyLink) {
+    el.btnCopyMyLink.addEventListener('click', () => {
+      if (S.myTree && S.myTree.id) copyWithToast(treeShareUrl(S.myTree.id));
+      else toast('还没有你的树');
+    });
+  }
+  if (el.btnOpenMyTree) {
+    el.btnOpenMyTree.addEventListener('click', () => {
+      if (S.myTree && S.myTree.id) navigate(`/t/${S.myTree.id}`);
+      else toast('还没有你的树');
+    });
+  }
+
+  if (el.btnCopyShare) {
+    el.btnCopyShare.addEventListener('click', () => copyWithToast(shareDoneUrl(), el.shareLink));
+  }
+  if (el.btnShareOpenTree) {
+    el.btnShareOpenTree.addEventListener('click', () => {
+      const tree = S.shareDoneTree;
+      closeOverlay('share-done');
+      if (tree && tree.id) navigate(`/t/${tree.id}`);
+    });
+  }
+  if (el.btnShareClose) {
+    el.btnShareClose.addEventListener('click', () => {
+      closeOverlay('share-done');
+      if (S.route !== 'landing') navigate('/');
+    });
+  }
+
+  if (el.btnHostCopy) {
+    el.btnHostCopy.addEventListener('click', () => {
+      if (S.treeId) copyWithToast(treeShareUrl(S.treeId));
+    });
+  }
+
   if (el.btnHang) el.btnHang.addEventListener('click', handlePrimaryAction);
   if (el.btnWall) el.btnWall.addEventListener('click', () => openWall());
   if (el.btnInfo) el.btnInfo.addEventListener('click', () => openOverlay('info'));
@@ -2079,6 +2400,7 @@ function bindEvents() {
       openWall();
     });
   }
+  if (el.btnPlant) el.btnPlant.addEventListener('click', handlePlantClick);
   if (el.btnSubmit) el.btnSubmit.addEventListener('click', submitWish);
   if (el.btnShareCard) el.btnShareCard.addEventListener('click', openShareCard);
 
@@ -2100,7 +2422,14 @@ function bindEvents() {
     });
   }
 
-  // 遮罩 / 关闭按钮统一用 data-close
+  if (el.brandHome) {
+    el.brandHome.addEventListener('click', (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button === 1) return;
+      event.preventDefault();
+      navigate('/');
+    });
+  }
+
   document.addEventListener('click', (event) => {
     const target = event.target && event.target.closest ? event.target.closest('[data-close]') : null;
     if (!target) return;
@@ -2124,21 +2453,18 @@ function bindEvents() {
     if (event.key === 'Tab') trapFocus(event);
   });
 
-  // 微信 / iOS：返回、切前后台、bfcache 都重新拉一次
+  window.addEventListener('popstate', () => renderRoute());
   window.addEventListener('pageshow', (event) => {
-    if (event && event.persisted) {
-      refreshState({ silent: true });
-    }
+    if (event && event.persisted) refreshCurrentRoute();
   });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {
-      refreshState({ silent: true });
+      refreshCurrentRoute();
       tickClock();
     }
   });
-  window.addEventListener('online', () => refreshState({ silent: true }));
+  window.addEventListener('online', () => refreshCurrentRoute());
 
-  // 系统切换「减少动态效果」时同步给场景
   if (typeof window.matchMedia === 'function') {
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
     const onChange = (event) => {
@@ -2154,55 +2480,11 @@ function bindEvents() {
  * 启动
  * ------------------------------------------------------------------ */
 
-function bootScene() {
-  ensureScene();
-  // QA 钩子：给自动化脚本直接拿 TreeScene 实例
-  window.__treeScene = S.scene || null;
-  if (!S.scene) return;
-  try {
-    S.scene.setGrowth(0);
-    S.scene.setOrnaments(sceneOrnamentList());
-    S.ornSig = ornSignature(sceneOrnamentList());
-  } catch (err) {
-    console.error('[tree] sync failed', err);
-  }
-}
-
-async function boot({ retry = false } = {}) {
-  if (S.booted && !retry) return;
-  S.booted = true;
-  clearBootError();
-  markLoading(true);
-
-  try {
-    await ensureIdentity(false);
-    const data = await fetchState();
-    S.serverOffset = data.now - Date.now();
-    buildPickersIfNeeded();
-    bootScene();
-    applyState(data, { initial: true });
-    if (!isLit()) tickClock();
-  } catch (err) {
-    console.error('[boot]', err);
-    markLoading(false);
-    showBootError(err);
-    S.booted = false;
-  }
-}
-
-function buildPickersIfNeeded() {
-  const hasShapes = el.pickerShapes && el.pickerShapes.children.length > 0;
-  const hasColors = el.pickerColors && el.pickerColors.children.length > 0;
-  if (!hasShapes || !hasColors) buildPickers();
-  updatePreview();
-}
-
 function init() {
   S.reducedMotion = prefersReducedMotion();
   S.cid = storage.get(LS_CID);
   S.token = storage.get(LS_TOKEN);
 
-  // 画布分辨率：CSS 尺寸不变，内部大一点更清楚
   if (el.ornamentPreview) {
     el.ornamentPreview.width = 240;
     el.ornamentPreview.height = 240;
@@ -2212,10 +2494,16 @@ function init() {
     el.resultOrnament.height = 260;
   }
 
-  // 先把树立起来（暗态），不用等接口；同时暴露 QA 调试钩子
   ensureScene();
   window.__treeScene = S.scene || null;
-  window.__appDebug = { state: S, openWall, openComposer };
+  window.__appDebug = {
+    state: S,
+    navigate,
+    openWall,
+    openComposer,
+    refresh: () => renderRoute(),
+    copyText,
+  };
 
   buildPickers();
   bindEvents();
@@ -2224,6 +2512,18 @@ function init() {
   tickClock();
 
   boot();
+}
+
+async function boot() {
+  if (S.booted) return;
+  S.booted = true;
+  try {
+    await ensureIdentity(false);
+  } catch (err) {
+    console.error('[boot]', err);
+    S.pendingLandingError = '身份没建起来，刷新页面再试一次。';
+  }
+  await renderRoute();
 }
 
 if (document.readyState === 'loading') {
