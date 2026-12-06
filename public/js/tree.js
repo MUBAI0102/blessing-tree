@@ -6,7 +6,8 @@
  *   lit  —— 银白针叶、金蓝灯带、树顶星芒、地面暖光（平安夜点亮后）
  *
  * 关键能力：
- *   - 确定性槽位：服务端只发 slot 0..998，这里用固定随机种子把挂饰均匀铺满整棵树
+ *   - 确定性槽位：服务端只发 slot 0..998，这里用固定随机种子把挂饰均匀铺满整棵树；
+ *     挂上去的动画统一从树顶上方垂下，像从树顶往下挂
  *   - addOrnament：从屏幕坐标飞入并挂好
  *   - playReveal：自下而上「点亮」整棵树的揭幕动画
  *   - 点亮后点击树上挂饰回调 onOrnamentClick
@@ -340,7 +341,7 @@ function buildGeometry() {
 
   branches.sort((a, b) => a.z - b.z);
 
-  /* 挂饰槽位：每个枝条 3 个候选点，再固定洗牌，让连续 slot 均匀散开 */
+  /* 挂饰槽位：每个枝条 3 个候选点，再固定洗牌，让挂位均匀铺满整棵树 */
   const rawSlots = [];
   for (const b of branches) {
     for (let c = 0; c < 3; c++) {
@@ -356,7 +357,7 @@ function buildGeometry() {
     }
   }
 
-  // Fisher–Yates，固定种子
+  // 固定洗牌：挂位均匀铺满整棵树；挂上去的动画从树顶上方垂下
   for (let i = rawSlots.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     const t = rawSlots[i];
@@ -643,18 +644,19 @@ export class TreeScene {
     entry.r = entry.baseSize * factor;
 
     return new Promise((resolve) => {
-      if (!from || this.reducedMotion) {
+      if (this.reducedMotion) {
         this.ornaments.push(entry);
         this.drawList = this.ornaments.slice().sort((a, b) => a.z - b.z);
         this._flash(entry.id);
         resolve();
         return;
       }
+      // 不管调用方传什么起点，都从树顶上方垂下——「从上往下挂」
       this.flying.push({
         entry,
-        from: { x: from.x, y: from.y },
+        from: { x: this.X, y: this.Y0 + 20 * this.S },
         start: performance.now(),
-        duration: 880,
+        duration: 1000,
         resolve,
       });
     });
@@ -1447,12 +1449,28 @@ export class TreeScene {
         this.flying.splice(i, 1);
         continue;
       }
-      const x = lerp(f.from.x, target.x, e);
-      const y = lerp(f.from.y, target.y, e) - Math.sin(raw * Math.PI) * 46;
-      const scale = lerp(1.9, 1, e);
+      const x =
+        lerp(f.from.x, target.x, e) +
+        Math.sin(raw * Math.PI * 1.2) * 14 * this.S * (1 - e);
+      const y = lerp(f.from.y, target.y, e);
+      const scale = lerp(1.45, 1, e);
       const r = f.entry.r * this.S * scale;
       const sprite = this.sprites.dark[`${f.entry.color}:${f.entry.shape}`];
       const size = 128 * (r / (20 * this.S)) * this.S * 1.1;
+
+      // 从上方垂下来的一根细线，落地时淡掉
+      const threadAlpha = 0.4 * (1 - raw);
+      if (threadAlpha > 0.02) {
+        ctx.globalAlpha = threadAlpha;
+        ctx.strokeStyle = '#dbe9ff';
+        ctx.lineWidth = Math.max(0.5, 0.55 * this.S);
+        ctx.beginPath();
+        ctx.moveTo(x, Math.max(this.Y0 + 8 * this.S, y - 120 * this.S));
+        ctx.lineTo(x, y - r * 0.9);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
       ctx.globalAlpha = 0.95;
       ctx.drawImage(sprite, x - size / 2, y - size / 2, size, size);
       if (raw > 0.2) {

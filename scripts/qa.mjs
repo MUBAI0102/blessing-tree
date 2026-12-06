@@ -80,6 +80,7 @@ const SHOT_DESCRIPTIONS = {
   'qa-14-treeB-lit-mobile.png': '第二棵树点亮后（数据隔离 + 各自全量）',
   'qa-15-lit-desktop.png': '点亮后桌面 1280×800',
   'qa-16-share-card-mobile.png': '朋友挂完祝福后的「保存我的祝福卡」（1080×1440）',
+  'qa-17-hang-animation-mobile.png': '挂祝福进行中：挂饰从树顶垂下（提交后约 400ms）',
 };
 
 /* ------------------------------------------------------------------ *
@@ -743,6 +744,9 @@ async function phaseFriendFlow(treeAId) {
   await shot('qa-06-composer-mobile.png');
 
   await evaluate(String.raw`document.getElementById('btn-submit').click(), true`);
+  // 挂祝福动画改为「从树顶垂下」：提交后约 400ms 截一张「挂祝福进行中」
+  await sleep(400);
+  await shot('qa-17-hang-animation-mobile.png');
   await waitForExpr(String.raw`!document.getElementById('result').hidden`, { timeout: 20000, label: '朋友挂上祝福后 result 页出现' });
   await sleep(1200);
   const result = await pageSnapshot();
