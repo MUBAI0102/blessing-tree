@@ -1142,7 +1142,10 @@ async function phaseLitBrowser(seedRecords, ownerToken) {
       wallHidden: Boolean(g('btn-wall').hidden),
       heroTitle: clean(g('hero-title').textContent),
       heroSub: clean(g('hero-sub').textContent),
+      eyebrow: clean(g('hero-eyebrow').textContent),
       note: clean(g('hero-note').textContent),
+      noteHidden: Boolean(g('hero-note').hidden),
+      statsHidden: Boolean(g('hero-stats').hidden),
       brand: clean(g('brand-title').textContent),
       docTitle: document.title,
       totalLabel: clean(g('stat-total').parentElement.querySelector('.stat-label')?.textContent),
@@ -1155,8 +1158,10 @@ async function phaseLitBrowser(seedRecords, ownerToken) {
   expect('点亮态 hero 标题为「愿望都亮了」', heroLit.heroTitle === '愿望都亮了', heroLit.heroTitle);
   expect('点亮态站点标题为「小粉的圣诞树」', heroLit.brand === `${OWNER_NAME}的圣诞树`, heroLit.brand);
   expect('点亮态浏览器标题为「小粉的圣诞树 · 把愿望挂上树」', heroLit.docTitle === `${OWNER_NAME}的圣诞树 · 把愿望挂上树`, heroLit.docTitle);
-  expect('点亮态注脚显示「由 小粉 发起」', /由\s*小粉\s*发起/.test(heroLit.note), heroLit.note);
-  expect('点亮态统计标签为「个愿望已点亮 / 树已点亮」', heroLit.totalLabel === '个愿望已点亮' && heroLit.growthLabel === '树已点亮', heroLit);
+  expect('点亮态 eyebrow 为「日期 · 已点亮」', /已点亮$/.test(heroLit.eyebrow), heroLit.eyebrow);
+  expect('点亮态副标题只留一句「N 个愿望，一起亮着。」', /^\d+ 个愿望，一起亮着。$/.test(heroLit.heroSub), heroLit.heroSub);
+  expect('点亮态隐藏统计块（不再重复 40/100%）', heroLit.statsHidden === true, heroLit.statsHidden);
+  expect('点亮态隐藏注脚（不显示发起人/见证序号）', heroLit.noteHidden === true, heroLit.noteHidden);
 
   await expectNoHorizontalScroll('点亮后愿望墙（390×844）');
   await shot('qa-09-wall-lit-mobile.png');

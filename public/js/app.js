@@ -686,7 +686,6 @@ function applyState(data, { initial = false } = {}) {
 
 function renderChrome({ animate = false, prevTotal = 0 } = {}) {
   if (!S.state) return;
-  const site = S.state.site;
   const lit = isLit();
   const total = S.total;
   const mine = S.mineCount;
@@ -700,7 +699,8 @@ function renderChrome({ animate = false, prevTotal = 0 } = {}) {
   setText(el.heroEyebrow, lit ? `${lightDateLabel()} · 已点亮` : '2026 · 平安夜');
   setHeroTitle(lit);
   if (lit) {
-    setRich(el.heroSub, `${lightLabel(false)}，这棵树亮了。`, `${total} 个愿望，全部打开。`);
+    // 点亮后首屏只留一行：N 个愿望，一起亮着。
+    setText(el.heroSub, total > 0 ? `${total} 个愿望，一起亮着。` : '树亮了，还没有愿望。');
   } else if (mine > 0) {
     setRich(el.heroSub, '你的愿望已经挂上去了。', '点亮之前，谁也看不到它——除了你。');
   } else {
@@ -708,6 +708,10 @@ function renderChrome({ animate = false, prevTotal = 0 } = {}) {
   }
   setText(STAT_LABELS.total, lit ? '个愿望已点亮' : STAT_LABEL_DEFAULT.total);
   setText(STAT_LABELS.growth, lit ? '树已点亮' : STAT_LABEL_DEFAULT.growth);
+
+  // 点亮后这两块整块收掉（数字块 / 发起人与见证那句），点亮前保持现状
+  if (el.heroStats) el.heroStats.hidden = lit;
+  if (el.heroNote) el.heroNote.hidden = lit;
 
   if (animate) animateNumber(el.statTotal, prevTotal, total, 620);
   else if (el.statTotal) el.statTotal.textContent = String(total);
@@ -751,24 +755,20 @@ function renderChrome({ animate = false, prevTotal = 0 } = {}) {
     setButtonLabel(el.btnWall, '看看这棵树');
   }
 
-  // 注脚
-  let note;
-  if (S.lockedByServer) {
-    note = '所有的愿望都已经封存了。12 月 24 日 20:00，回来一起点亮。';
-  } else if (lit) {
-    const by = site.hostName ? `由 ${site.hostName} 发起 · ` : '';
-    const witness = S.witnessOrdinal
-      ? `你是第 ${S.witnessOrdinal} 个看到它亮起来的人`
-      : '点亮之后，所有人的愿望同时打开';
-    note = `${by}${witness}`;
-  } else if (mine > 0) {
-    note = `你已经挂上 ${mine} 个愿望（每人最多 ${MAX_WISHES} 个）。点亮之前，只有你自己看得到。`;
-  } else if (full) {
-    note = '这棵树的 999 个挂位已经满了。平安夜 20:00，回来看看它亮。';
-  } else {
-    note = '点亮之前，只有你自己看得到你的愿望';
+  // 注脚：点亮后整条隐藏，不再讲发起人和见证序号
+  if (!lit) {
+    let note;
+    if (S.lockedByServer) {
+      note = '所有的愿望都已经封存了。12 月 24 日 20:00，回来一起点亮。';
+    } else if (mine > 0) {
+      note = `你已经挂上 ${mine} 个愿望（每人最多 ${MAX_WISHES} 个）。点亮之前，只有你自己看得到。`;
+    } else if (full) {
+      note = '这棵树的 999 个挂位已经满了。平安夜 20:00，回来看看它亮。';
+    } else {
+      note = '点亮之前，只有你自己看得到你的愿望';
+    }
+    setText(el.heroNote, note);
   }
-  setText(el.heroNote, note);
 
   if (lit) {
     if (el.heroCountdown) el.heroCountdown.hidden = true;
@@ -917,6 +917,8 @@ async function postWitness() {
       if (data && Number.isFinite(Number(data.ordinal))) {
         S.witnessOrdinal = Number(data.ordinal);
         if (Number.isFinite(Number(data.witnessed))) S.witnessed = Number(data.witnessed);
+        // 墙已经开着时，把「你是第 N 个…」补上
+        if (S.wallOpen) updateWallHead();
       }
       return data || null;
     } catch (err) {
@@ -1701,10 +1703,15 @@ function updateWallHead() {
   setText(el.wallKicker, lit ? `${lightLabel(true)} · 已点亮` : '封存中的愿望');
   setText(el.wallTitle, lit ? '所有的愿望都亮了' : '愿望都在这里');
   if (lit) {
-    const witness = S.witnessOrdinal ? `你是第 ${S.witnessOrdinal} 个看到它亮起来的人。` : '';
-    setText(el.wallSub, `${lightLabel(false)}，这棵树和 ${total} 个愿望一起亮了。${witness}`);
+    // 日期在 kicker、总数在右上角，这里只留见证这一句（没有就隐藏）
+    let witness = '';
+    if (S.witnessOrdinal) witness = `你是第 ${S.witnessOrdinal} 个看到它亮起来的人。`;
+    else if (S.witnessed > 0) witness = `已经有 ${S.witnessed} 个人回来看过了。`;
+    setText(el.wallSub, witness);
+    if (el.wallSub) el.wallSub.hidden = !witness;
     setText(el.wallFoot, '平安夜快乐。愿你想见的人，都能见到。');
   } else {
+    if (el.wallSub) el.wallSub.hidden = false;
     setText(
       el.wallSub,
       mine > 0
