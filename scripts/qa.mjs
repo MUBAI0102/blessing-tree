@@ -59,7 +59,7 @@ const CROWD_CIDS = CROWD_WISHES.map((_, i) => `qacrowd${String(i).padStart(2, '0
 const TREE_B_WISHES = ['愿我们都在各自的路上，越走越亮。', '愿所有的等待，都有回音。'];
 const TREE_B_NAMES = ['小鹿', '星河'];
 
-/* 挂位顺序截图：80 条祝福的树 */
+/* 挂位分布截图：80 条祝福的树（应均匀散布全树） */
 const SLOT_TEST_COUNT = 80;
 const SHAPES = ['ball', 'star', 'bell', 'candy', 'snowflake'];
 const COLORS = ['gold', 'ice', 'pearl', 'rose', 'pine', 'crimson'];
@@ -85,7 +85,7 @@ const SHOT_DESCRIPTIONS = {
   'qa-14-treeB-lit-mobile.png': '第二棵树点亮后（数据隔离 + 各自全量）',
   'qa-15-lit-desktop.png': '点亮后桌面 1280×800',
   'qa-16-share-card-mobile.png': '朋友挂完祝福后的「保存我的祝福卡」（1080×1440）',
-  'qa-17-slot-order-mobile.png': '80 条祝福的树：挂位从树顶往下分层（顶部先满、越往下越稀疏）',
+  'qa-17-slot-uniform-mobile.png': '80 条祝福均匀散布在全树（固定种子洗牌，不堆顶/不贴边）',
 };
 
 /* ------------------------------------------------------------------ *
@@ -975,11 +975,11 @@ async function phaseIsolation(treeAId, treeBId, owner, friend) {
 }
 
 /* ------------------------------------------------------------------ *
- * A3b：挂位顺序截图（80 条祝福的树：树顶先满、越往下越稀疏）
+ * A3b：挂位分布截图（80 条祝福均匀散布全树，不堆顶/不贴边）
  * ------------------------------------------------------------------ */
 
 async function phaseSlotOrderScreenshot() {
-  phase('A3b · 80 条祝福的挂位顺序：树顶往下分层');
+  phase('A3b · 80 条祝福的挂位分布：固定种子洗牌、全树均匀');
   const fatSession = await apiSessionQuiet(undefined);
   const fat = await apiCreateTree(fatSession.token, '挂位测试树');
   must(fat.status === 201 && fat.json?.tree?.id, '创建 80 条祝福的测试树', fat.status);
@@ -1010,7 +1010,7 @@ async function phaseSlotOrderScreenshot() {
   await sleep(2200);
   const slotView = await pageSnapshot();
   expect(`80 条祝福的树页总数 = ${SLOT_TEST_COUNT}`, slotView.total === String(SLOT_TEST_COUNT), slotView.total);
-  await shot('qa-17-slot-order-mobile.png');
+  await shot('qa-17-slot-uniform-mobile.png');
 
   // 清理测试树，保持后续 health.trees 断言仍是 2
   const removed = await http(`/api/admin/tree/${fatId}?key=${encodeURIComponent(ADMIN_KEY)}`, { method: 'DELETE' });

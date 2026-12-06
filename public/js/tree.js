@@ -6,8 +6,8 @@
  *   lit  —— 银白针叶、金蓝灯带、树顶星芒、地面暖光（平安夜点亮后）
  *
  * 关键能力：
- *   - 确定性槽位：服务端只发 slot 0..998，这里按「树顶 → 往下」分层排序，
- *     祝福从树顶一层层往下挂满（每层先按间距挂满，再往下一层）
+ *   - 确定性槽位：服务端只发 slot 0..998，这里把挂位按全树均匀分配，
+ *     祝福不论多少条都均匀分布在整棵树上
  *   - addOrnament：从屏幕坐标飞入并挂好
  *   - playReveal：自下而上「点亮」整棵树的揭幕动画
  *   - 点亮后点击树上挂饰回调 onOrnamentClick
@@ -341,7 +341,7 @@ function buildGeometry() {
 
   branches.sort((a, b) => a.z - b.z);
 
-  /* 挂饰槽位：每个枝条 3 个候选点，再按树高分层，从树顶往下排序 */
+  /* 挂饰槽位：每个枝条 3 个候选点；挂位顺序按全树均匀分配 */
   const rawSlots = [];
   for (const b of branches) {
     for (let c = 0; c < 3; c++) {
@@ -357,71 +357,14 @@ function buildGeometry() {
     }
   }
 
-  /* 挂饰位顺序：按树高分层，从树顶一层层往下挂。
-     每层先按视觉间距挂一排（避免一上来堆成一坨），挂满再往下一层；
-     整棵树挂满一排后，再从树顶往下补第二批、第三批…… */
-  const ROW_H = 19;
-  const rowMap = new Map();
-  for (const s of rawSlots) {
-    const row = Math.floor((s.y - 96) / ROW_H);
-    if (!rowMap.has(row)) rowMap.set(row, []);
-    rowMap.get(row).push(s);
+  /* 挂位顺序：用固定种子洗牌，让连续 slot 均匀散在整棵树上；
+     不论挂多少条祝福，都不会堆在树顶或树边 */
+  for (let i = rawSlots.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const t = rawSlots[i];
+    rawSlots[i] = rawSlots[j];
+    rawSlots[j] = t;
   }
-  const rowKeys = [...rowMap.keys()].sort((a, b) => a - b);
-  const ordered = [];
-  const used = new Set();
-
-  const takeRow = (list, cap) => {
-    list.sort((a, b) => a.x - b.x);
-    const avail = list.filter((s) => !used.has(s));
-    const n = avail.length;
-    if (!n) return;
-    const take = Math.min(cap, n);
-    for (let i = 0; i < take; i++) {
-      const idx = take === 1 ? Math.floor((n - 1) / 2) : Math.round((i * (n - 1)) / (take - 1));
-      let chosen = avail[idx];
-      if (!chosen || used.has(chosen)) {
-        chosen = null;
-        for (let d = 1; d < n && !chosen; d++) {
-          if (avail[idx + d] && !used.has(avail[idx + d])) chosen = avail[idx + d];
-          else if (avail[idx - d] && !used.has(avail[idx - d])) chosen = avail[idx - d];
-        }
-      }
-      if (!chosen) continue;
-      used.add(chosen);
-      ordered.push(chosen);
-    }
-  };
-
-  // 第一轮：从树顶开始，每层挂一排，往下走
-  for (const key of rowKeys) {
-    const list = rowMap.get(key);
-    let minX = Infinity;
-    let maxX = -Infinity;
-    for (const s of list) {
-      minX = Math.min(minX, s.x);
-      maxX = Math.max(maxX, s.x);
-    }
-    const cap = Math.max(1, Math.min(14, Math.round((maxX - minX) / 16) + 1));
-    takeRow(list, cap);
-  }
-
-  // 后续轮次：把剩下的挂位继续按「树顶 → 往下」补满，越补越密
-  let pass = 0;
-  while (ordered.length < rawSlots.length && pass < 60) {
-    pass++;
-    for (const key of rowKeys) {
-      const remain = rowMap.get(key).filter((s) => !used.has(s));
-      if (!remain.length) continue;
-      takeRow(remain, Math.max(1, Math.ceil(remain.length / (4 + pass))));
-    }
-  }
-  if (ordered.length < rawSlots.length) {
-    const rest = rawSlots.filter((s) => !used.has(s)).sort((a, b) => a.y - b.y || a.x - b.x);
-    ordered.push(...rest);
-  }
-  rawSlots.length = 0;
-  rawSlots.push(...ordered);
 
   /* 两条丝带 + 一条小灯串 */
   const wires = [];
