@@ -7,15 +7,18 @@
 
 ## 结论
 
-**全部通过：215 项断言通过 / 0 项失败 / 0 条控制台 error / 0 个 4xx / 20 张截图。**
+**全部通过：218 项断言通过 / 0 项失败 / 0 条控制台 error / 0 个 4xx / 20 张截图。**
 
 本轮在 tree.js 换成**参考站 Three.js 场景复用**（WebGL + bloom，`public/js/tree.js` + `public/js/tree-scene.js`，
-Three.js 本地化在 `public/vendor/three/`，无 importmap/外链）之后全量重跑；随后又复跑了「点亮态挂饰加大加亮」
-这一版（214 → 215 项：本轮主题/树形恰好同主题不同形，多走了一条对照断言分支）。临时服务 8791 端口 +
-`.qa/qa-data.json`，**不碰 8787 测试数据和 `.data/`**。
+Three.js 本地化在 `public/vendor/three/`，无 importmap/外链）之后全量重跑；随后又复跑了
+「点亮态挂饰加大加亮」「Great Vibes 手写体 Merry Christmas」两版（214 → 215 → 218 项，
+新增 3 条 greeting 断言）。临时服务 8791 端口 + `.qa/qa-data.json`，**不碰 8787 测试数据和 `.data/`**。
 
 - 视觉：极光夜空 / 雪山 / 冰湖倒影 / 约 25k 粒子锥树 / bloom 辉光 / 雪花 / 金尘 / 烟花；
   点亮前是同一棵粒子树的压暗版（挂饰最亮）；**点亮后挂饰加大加亮，6 / 30 / 80 条都能清楚看到**。
+- **点亮后手写体**：`.tree-greeting` 覆盖层 canvas（Great Vibes，SIL OFL 本地内嵌 `public/fonts/`）——
+  暗态/揭幕中 `opacity=0`，点亮后淡入到 1（本轮断言值 0.62 仍在淡入中，截图已清晰可见），
+  打开祝福墙立即隐藏为 0，关墙后恢复 >0.5。
 - 主题稳定：本轮树 A = `ember`（tiers 11 / radius 0.882），树 B = `ember`（tiers 13 / radius 0.999，
   同主题不同树形）；同 treeId 刷新前后 `theme.id`、`variant.shape.tiers/radius` 一致，不同 treeId 不同。
 - 3D 环绕：`orbit.enabled=true`、提示可见；拖动 yaw 0.354 → 1.166，双击回 0；开墙 `paused=true`、关墙恢复。
@@ -43,6 +46,7 @@ Three.js 本地化在 `public/vendor/three/`，无 importmap/外链）之后全�
 | 树主改名 | ✅ `PATCH /api/tree/:id` → 标题「小粉改名的圣诞树」联动；非树主 403/404 |
 | **每树主题 + 树形（Three.js）** | ✅ 同 treeId 刷新一致、不同 treeId 不同（`ember` vs `ember`，tiers 11 vs 13、radius 0.882 vs 0.999） |
 | **点亮态挂饰可见性** | ✅ 挂饰加大加亮后，6 条祝福的 3D 点亮树（qa-19）上金铃/红球/拐杖糖等清晰可辨；暗态样式未变 |
+| **Merry Christmas 手写体** | ✅ 点亮态 `.tree-greeting` canvas 存在且 `scene._greet.opacity>0.5`（0.62 淡入中）；暗态/揭幕中 `opacity=0`；开墙后 `opacity=0`、关墙恢复 `>0.5`；字体 Great Vibes SIL OFL 本地内嵌 |
 | 管理页（多树） | ✅ 列出两棵树、点亮前全部祝福文字、删除单条（7→6） |
 | 管理页删除整棵树 | ✅ `DELETE /api/admin/tree/:id?key=` → 200；`/api/tree/<id>` 404、`health.trees` -1 |
 | v1 迁移 legacy | ✅ 旧快照 → `/t/legacy`（标题含「老张」）、2 条点亮前锁定不泄漏、管理页可读 |
@@ -78,9 +82,9 @@ Three.js 本地化在 `public/vendor/three/`，无 importmap/外链）之后全�
 | `qa-12-reveal-mobile.png` | 首次点亮短版揭幕（3s） |
 | `qa-13-wall-lit-mobile.png` | 点亮后祝福墙（全量可读） |
 | `qa-14-treeB-lit-mobile.png` | 第二棵树点亮后（数据隔离） |
-| `qa-19-treeA-3d-lit-mobile.png` | 树 A 点亮 3D 环绕（mint 主题，bloom 粒子树） |
-| `qa-20-themeB-3d-lit-mobile.png` | 第二套主题 3D 点亮树（copper 主题，与树 A 不同） |
-| `qa-15-lit-desktop.png` | 点亮后 3D 环绕（桌面 1280×800） |
+| `qa-19-treeA-3d-lit-mobile.png` | 树 A 点亮 3D 环绕（ember 主题，bloom 粒子树 + Merry Christmas 手写体） |
+| `qa-20-themeB-3d-lit-mobile.png` | 第二棵树点亮 3D 环绕（ember 同主题不同树形 + Merry Christmas） |
+| `qa-15-lit-desktop.png` | 点亮后 3D 环绕（桌面 1280×800，树脚右侧 Merry Christmas） |
 
 ## 发现的问题
 

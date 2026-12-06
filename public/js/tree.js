@@ -679,6 +679,7 @@ export class TreeScene {
     canvas.addEventListener('dblclick', this._onDblClick);
     window.addEventListener('resize', this._onResize);
     document.addEventListener('visibilitychange', this._onVisibility);
+    this._buildGreetingLayer();
 
     if (this.mode === 'lit' && !this.reducedMotion) this.setOrbitEnabled(true);
     if (this.mode === 'lit') this._litAt = performance.now();
@@ -699,6 +700,7 @@ export class TreeScene {
       if (!this.reducedMotion) this.setOrbitEnabled(true);
     } else {
       this.setOrbitEnabled(false);
+      this._hideGreeting();
     }
     this._renderOnce(performance.now());
   }
@@ -737,6 +739,7 @@ export class TreeScene {
 
   pause() {
     this.orbit.paused = true;
+    this._hideGreeting();
     this._running = false;
     if (this._raf) cancelAnimationFrame(this._raf);
     this._raf = null;
@@ -842,11 +845,129 @@ export class TreeScene {
     return { x: q.x, y: q.y };
   }
 
+  /* ================================================================
+   * 点亮后的手写字 "Merry Christmas"（覆盖层，不参与 WebGL 拾取）
+   * ================================================================ */
+
+  _buildGreetingLayer() {
+    const host = this.canvas.parentElement || document.body;
+    const cv = document.createElement('canvas');
+    cv.className = 'tree-greeting';
+    cv.setAttribute('aria-hidden', 'true');
+    cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5;';
+    host.appendChild(cv);
+    this._greet = {
+      canvas: cv,
+      ctx: cv.getContext('2d'),
+      opacity: 0,
+      painted: -1,
+      lastDraw: 0,
+      dpr: 1,
+      w: 0,
+      h: 0,
+    };
+    this._resizeGreeting();
+    if (document.fonts && document.fonts.load) {
+      document.fonts
+        .load('400 64px "Great Vibes"')
+        .then(() => {
+          if (!this._greet) return;
+          this._greet.painted = -1;
+          this._paintGreeting(performance.now());
+        })
+        .catch(() => {});
+    }
+  }
+
+  _resizeGreeting() {
+    const g = this._greet;
+    if (!g) return;
+    const rect = this.canvas.getBoundingClientRect();
+    const w = Math.max(2, rect.width || window.innerWidth || 390);
+    const h = Math.max(2, rect.height || window.innerHeight || 844);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    g.dpr = dpr;
+    g.w = w;
+    g.h = h;
+    g.canvas.width = Math.round(w * dpr);
+    g.canvas.height = Math.round(h * dpr);
+    g.canvas.style.width = `${w}px`;
+    g.canvas.style.height = `${h}px`;
+    g.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.painted = -1;
+  }
+
+  _updateGreeting(now, dt) {
+    const g = this._greet;
+    if (!g) return;
+    const lit = this.mode === 'lit' && !this.reveal;
+    const since = now - (this._litAt || 0);
+    const target = lit && !this.orbit.paused && since > 650 ? 1 : 0;
+    const speed = this.reducedMotion ? 10 : 1.7;
+    g.opacity += (target - g.opacity) * Math.min(1, Math.max(0, dt) * speed);
+    if (g.opacity < 0.002) g.opacity = 0;
+    if (g.opacity > 0.998) g.opacity = 1;
+    if (Math.abs(g.opacity - g.painted) > 0.006) {
+      this._paintGreeting(now);
+    }
+  }
+
+  _hideGreeting() {
+    const g = this._greet;
+    if (!g) return;
+    g.opacity = 0;
+    this._paintGreeting(performance.now());
+  }
+
+  _paintGreeting(now) {
+    const g = this._greet;
+    if (!g || !g.ctx) return;
+    const { ctx, w: W, h: H } = g;
+    g.lastDraw = now || performance.now();
+    g.painted = g.opacity;
+    ctx.clearRect(0, 0, W, H);
+    const a = g.opacity;
+    if (a <= 0.004) return;
+
+    const compact = W / H < 0.9;
+    let size = compact ? Math.min(W * 0.108, H * 0.052) : Math.min(H * 0.09, W * 0.065);
+    const family =
+      '"Great Vibes", "Snell Roundhand", "Kaiti SC", "STKaiti", "KaiTi", "Songti SC", cursive';
+    const text = 'Merry Christmas';
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `400 ${size}px ${family}`;
+    const measured = ctx.measureText(text).width;
+    const maxW = compact ? W * 0.88 : W * 0.44;
+    if (measured > maxW) {
+      size *= maxW / measured;
+      ctx.font = `400 ${size}px ${family}`;
+    }
+    const cx = compact ? W * 0.5 : W * 0.655;
+    const cy = compact ? H * 0.598 : H * 0.80;
+
+    ctx.globalAlpha = a;
+    ctx.shadowColor = 'rgba(255, 224, 168, 0.9)';
+    ctx.shadowBlur = size * 0.5;
+    ctx.fillStyle = 'rgba(255, 248, 232, 0.94)';
+    ctx.fillText(text, cx, cy);
+    ctx.shadowBlur = size * 0.2;
+    ctx.fillStyle = '#fffdf6';
+    ctx.fillText(text, cx, cy);
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = a * 0.6;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.fillText(text, cx, cy);
+    ctx.restore();
+  }
+
   resize() {
     if (!this.world) return;
     this.world.resize();
     const rect = this.canvas.getBoundingClientRect();
     this.compact = rect.width / Math.max(1, rect.height) < 0.9;
+    this._resizeGreeting();
   }
 
   destroy() {
@@ -862,6 +983,10 @@ export class TreeScene {
     this.canvas.removeEventListener('dblclick', this._onDblClick);
     window.removeEventListener('resize', this._onResize);
     document.removeEventListener('visibilitychange', this._onVisibility);
+    if (this._greet && this._greet.canvas && this._greet.canvas.parentElement) {
+      this._greet.canvas.parentElement.removeChild(this._greet.canvas);
+    }
+    this._greet = null;
     try {
       if (this._ornPoints && this.world) {
         this.world.ornamentGroup.remove(this._ornPoints);
@@ -1161,6 +1286,7 @@ export class TreeScene {
     this.world.setOrbitYaw(this.orbit.yaw);
     this.world.stepPointer(dt);
     this._renderNow(t);
+    this._updateGreeting(t, dt);
     this._raf = requestAnimationFrame(this._frame);
   }
 

@@ -41,6 +41,9 @@
 - **新的点亮揭幕**：12 月 24 日 20:00 到点（或从别的页面切回）时播放 **完整版（约 9 秒）**：
   大星从湖面飞向树腰、沿螺旋升到树顶，到顶的瞬间整棵树由暗到亮、爆闪并放烟花；
   首次打开点亮页是 **3 秒短版**；点「跳过」会直接点亮并进入 3D 环绕。
+- **点亮后手写体**：点亮后会浮现 **Great Vibes 手写体 “Merry Christmas”**（手机在 hero 日期上方、
+  桌面在树脚右侧，打开祝福墙时隐藏、关闭后恢复）；字体为 **SIL OFL 授权、已本地内嵌**（`public/fonts/`），
+  不依赖外部字体 CDN。
 - **挂饰分布**：999 个挂位用固定种子洗牌铺满全树，祝福再多也是**全树均匀分布**，不堆在顶部也不贴边；
   挂入时从手指/按钮位置飞入对应挂位。**点亮后挂饰会加大加亮**，6 / 30 / 80 条祝福时都能清楚看到。
 
@@ -73,6 +76,7 @@ public/                 前端成品（无构建步骤，部署即产物）
   js/tree-scene.js      Three.js 参考场景（极光/雪山/冰湖/25k 粒子锥树/bloom/星轨揭幕/烟花/3D 环绕）
   vendor/three/         本地化的 Three.js + EffectComposer/UnrealBloomPass（无外链，符合 CSP 'self'）
   js/sharecard.js       1080×1440 分享卡（纯 Canvas，无外部资源）
+  fonts/                GreatVibes.woff2（SIL OFL）+ OFL.txt，本地内嵌手写体，无外部字体 CDN
 docs/MULTI-TREE.md      多树版本契约（路由 / API / 数据模型 / 文案，以它为准）
 docs/CONTRACT.md        v1 单树契约（历史参考）
 scripts/

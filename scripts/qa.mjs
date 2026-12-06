@@ -666,6 +666,23 @@ async function readOrbitHint() {
   })()`);
 }
 
+/** 读取点亮后手写体 Merry Christmas 覆盖层状态 */
+async function readGreeting() {
+  return evaluate(String.raw`(() => {
+    const s = window.__treeScene;
+    const canvas = document.querySelector('.tree-greeting');
+    const opacity = s && s._greet ? Number(s._greet.opacity || 0) : null;
+    return {
+      scene: Boolean(s),
+      canvas: Boolean(canvas),
+      tag: canvas ? canvas.tagName.toLowerCase() : null,
+      opacity,
+      width: canvas ? canvas.width : 0,
+      height: canvas ? canvas.height : 0,
+    };
+  })()`);
+}
+
 /* ------------------------------------------------------------------ *
  * A0：点亮前服务启动 + API 基础契约
  * ------------------------------------------------------------------ */
@@ -1095,6 +1112,13 @@ async function phaseFullRevealScreenshot(treeAId) {
   await clearIdentity();
   await gotoTree(treeAId);
   await waitScene();
+  await sleep(400);
+  const greetDark = await readGreeting();
+  expect(
+    '暗态 .tree-greeting 画布存在但 opacity<0.05',
+    greetDark.scene && greetDark.canvas && greetDark.tag === 'canvas' && Number(greetDark.opacity) < 0.05,
+    greetDark
+  );
   const started = await evaluate(String.raw`(() => {
     const s = window.__treeScene;
     if (!s || typeof s.playReveal !== 'function') return false;
@@ -1114,6 +1138,8 @@ async function phaseFullRevealScreenshot(treeAId) {
   await sleep(5200);
   const midInfo = await readSceneInfo();
   expect('大星上升阶段仍在播放（未结束）', midInfo.hasReveal === true, midInfo);
+  const greetMid = await readGreeting();
+  expect('揭幕中 Merry Christmas 仍隐藏（opacity<0.05）', Number(greetMid.opacity) < 0.05, greetMid);
   await shot('qa-18-full-reveal-mobile.png');
   await evaluate(String.raw`(() => { const s = window.__treeScene; if (s && typeof s.setLitInstant === 'function') s.setLitInstant(); return true; })()`);
   await sleep(300);
@@ -1388,6 +1414,8 @@ async function phaseLit(treeAId, treeBId, extraTreeId, treeAVisual) {
   const orbitOnWall = await readSceneInfo();
   expect('点亮后 3D 环绕已开启（orbit.enabled=true）', orbitOnWall.orbitEnabled === true, orbitOnWall);
   expect('打开祝福墙时 3D 环绕暂停（orbit.paused=true）', orbitOnWall.orbitPaused === true, orbitOnWall);
+  const greetWall = await readGreeting();
+  expect('打开祝福墙后 Merry Christmas 隐藏（opacity=0）', greetWall.canvas && Number(greetWall.opacity) < 0.01, greetWall);
   await waitForExpr(String.raw`Boolean(window.__qaTimeline) && window.__qaTimeline.wallAt !== null`, { timeout: 2500, interval: 50, label: '时间线记录开墙时刻' }).catch(() => {});
   const timeline = await evaluate(String.raw`(() => {
     const data = window.__qaTimeline || {};
@@ -1431,6 +1459,13 @@ async function phaseLit(treeAId, treeBId, extraTreeId, treeAVisual) {
   expect('关闭祝福墙后 3D 环绕仍开启', orbitResumed.orbitEnabled === true, orbitResumed);
   const hintA = await readOrbitHint();
   expect('3D 环绕提示可见且文案为「拖动旋转 · 双击回正」', hintA.exists && hintA.visible && /拖动旋转/.test(hintA.text) && /双击回正/.test(hintA.text), hintA);
+  await waitForExpr(String.raw`Boolean(window.__treeScene && window.__treeScene._greet) && window.__treeScene._greet.opacity > 0.5`, {
+    timeout: 8000,
+    interval: 100,
+    label: 'Merry Christmas 淡入（点亮态 opacity>0.5）',
+  });
+  const greetLit = await readGreeting();
+  expect('点亮态 .tree-greeting canvas 存在且 opacity>0.5', greetLit.canvas && greetLit.tag === 'canvas' && Number(greetLit.opacity) > 0.5, greetLit);
   await expectNoHorizontalScroll('树 A 点亮后 3D（390×844）');
   await shot('qa-19-treeA-3d-lit-mobile.png');
   const yawBefore = (await readSceneInfo()).orbitYaw;
@@ -1569,6 +1604,11 @@ async function phaseLit(treeAId, treeBId, extraTreeId, treeAVisual) {
   );
   const hintShot = await readOrbitHint();
   expect('第二套主题的 3D 环绕提示可见', hintShot.exists && hintShot.visible, hintShot);
+  await waitForExpr(String.raw`Boolean(window.__treeScene && window.__treeScene._greet) && window.__treeScene._greet.opacity > 0.5`, {
+    timeout: 8000,
+    interval: 100,
+    label: '第二棵树的 Merry Christmas 淡入',
+  });
   await expectNoHorizontalScroll('第二套主题点亮后 3D（390×844）');
   await shot('qa-20-themeB-3d-lit-mobile.png');
 
@@ -1577,6 +1617,11 @@ async function phaseLit(treeAId, treeBId, extraTreeId, treeAVisual) {
   await sleep(900);
   const orbitDesktop = await readSceneInfo();
   expect('桌面端点亮后 3D 环绕仍开启', orbitDesktop.orbitEnabled === true, orbitDesktop);
+  await waitForExpr(String.raw`Boolean(window.__treeScene && window.__treeScene._greet) && window.__treeScene._greet.opacity > 0.5`, {
+    timeout: 8000,
+    interval: 100,
+    label: '桌面端 Merry Christmas 淡入',
+  });
   await expectNoHorizontalScroll('点亮后（1280×800）');
   await shot('qa-15-lit-desktop.png');
   assertPhaseClean('点亮后（页面）');
