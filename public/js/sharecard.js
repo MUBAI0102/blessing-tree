@@ -60,14 +60,14 @@ export function renderShareCard(options = {}) {
 function normalizeOptions(o) {
   const phase = o.phase === 'lit' ? 'lit' : 'growing';
   return {
-    wish: String(o.wish || '').trim() || '（这句愿望藏起来了）',
+    wish: String(o.wish || '').trim() || '（这句祝福藏起来了）',
     name: String(o.name || '').trim(),
     shape: typeof o.shape === 'string' ? o.shape : 'ball',
     color: typeof o.color === 'string' ? o.color : 'gold',
     no: Number.isFinite(Number(o.no)) && Number(o.no) > 0 ? Math.floor(Number(o.no)) : 1,
     phase,
     lit: phase === 'lit',
-    siteTitle: String(o.siteTitle || '').trim() || '平安夜 · 愿望树',
+    siteTitle: String(o.siteTitle || '').trim() || '平安夜 · 祝福树',
     hostName: String(o.hostName || '').trim(),
     lightAt: Number(o.lightAt) || 0,
     total: Number.isFinite(Number(o.total)) ? Number(o.total) : 0,
@@ -393,7 +393,7 @@ function paintText(ctx, opts) {
   ctx.fillStyle = 'rgba(255,250,238,0.7)';
   drawTracked(ctx, opts.siteTitle, CARD_W / 2, 204, 3, 'center');
 
-  // 愿望正文：自动选字号（标点不孤行 + 不超宽 + 最多 5 行）
+  // 祝福正文：自动选字号（标点不孤行 + 不超宽 + 最多 5 行）
   const maxWidth = 812;
   let fontSize = 30;
   let lines = [];
@@ -453,11 +453,11 @@ function paintText(ctx, opts) {
   ctx.lineTo(CARD_W / 2 + 40, y);
   ctx.stroke();
 
-  // 第 N 个愿望 · 已封存 / 已点亮
+  // 第 N 个祝福 · 已封存 / 已点亮
   y += 52;
   ctx.font = `23px ${FONT_LATIN}`;
   ctx.fillStyle = 'rgba(240,211,154,0.94)';
-  drawTracked(ctx, `第 ${opts.no} 个愿望 · ${opts.lit ? '已点亮' : '已封存'}`, CARD_W / 2, y, 4, 'center');
+  drawTracked(ctx, `第 ${opts.no} 个祝福 · ${opts.lit ? '已点亮' : '已封存'}`, CARD_W / 2, y, 4, 'center');
 
   // 点亮时间
   y += 46;
@@ -468,7 +468,7 @@ function paintText(ctx, opts) {
   // 底部两行
   ctx.font = `19px ${FONT_SERIF}`;
   ctx.fillStyle = 'rgba(169,186,210,0.56)';
-  const footNote = opts.lit ? '树亮了。所有的愿望，一起亮。' : '点亮之前，只有你一个人看得见。';
+  const footNote = opts.lit ? '树亮了。所有的祝福，一起亮。' : '点亮之前，只有你一个人看得见。';
   ctx.fillText(footNote, CARD_W / 2 - ctx.measureText(footNote).width / 2, CARD_H - 152);
 
   const bottom = opts.hostName ? `${opts.siteTitle} · ${opts.hostName}` : opts.siteTitle;

@@ -4,11 +4,11 @@
 
 ## 1. 产品一句话
 
-一棵从 2026-12-05 开始长的圣诞树。朋友点开链接，选一个挂饰、写一句愿望/祝福挂上去；
+一棵从 2026-12-05 开始长的圣诞树。朋友点开链接，选一个挂饰、写一句祝福挂上去；
 **12 月 24 日 20:00（Asia/Shanghai）服务器统一「点亮」**。点亮前树是暗的、只有挂饰可见，
 并且**任何人（包括发起人）在点亮前都看不到别人写的内容**；点亮那一刻整棵树亮起来，所有人回来一起看。
 
-站点标题默认「平安夜 · 愿望树」，可由环境变量 `SITE_TITLE`、`HOST_NAME` 覆盖（点亮前的署名会在点亮后展示）。
+站点标题默认「平安夜 · 祝福树」，可由环境变量 `SITE_TITLE`、`HOST_NAME` 覆盖（点亮前的署名会在点亮后展示）。
 
 ## 2. 时间规则（服务器唯一裁量）
 
@@ -16,7 +16,7 @@
 - `LIGHT_AT` 默认 `2026-12-24T20:00:00+08:00`
 - `now < LIGHT_AT` → `phase = "growing"`；`now >= LIGHT_AT` → `phase = "lit"`
 - `growth = clamp((now - START_AT) / (LIGHT_AT - START_AT), 0, 1)`，保留 3 位小数
-- 点亮后默认**关闭挂愿望**（`ALLOW_AFTER_LIGHT=1` 可放开），此时 POST /api/wish 返回 `409 LOCKED`
+- 点亮后默认**关闭挂祝福**（`ALLOW_AFTER_LIGHT=1` 可放开），此时 POST /api/wish 返回 `409 LOCKED`
 - 服务器时间以 `Date.now()` 为准；所有接口都返回 `now`，客户端据此计算倒计时，不信任本机时钟
 
 ## 3. 文件归属（写之前对照）
@@ -68,7 +68,7 @@ COLORS = ['gold', 'ice', 'pearl', 'rose', 'pine', 'crimson'] // 金 / 冰蓝 / �
 
 ```json
 {
-  "site": { "title": "平安夜 · 愿望树", "hostName": "", "startAt": 1790000000000, "lightAt": 1790000000000 },
+  "site": { "title": "平安夜 · 祝福树", "hostName": "", "startAt": 1790000000000, "lightAt": 1790000000000 },
   "now": 1790000000000,
   "phase": "growing",
   "growth": 0.342,
@@ -85,14 +85,14 @@ COLORS = ['gold', 'ice', 'pearl', 'rose', 'pine', 'crimson'] // 金 / 冰蓝 / �
 }
 ```
 
-- 点亮前：`ornaments` 只有外形与位置，**绝不含 wish/name**；`mine` 是本人愿望（含文字），无 token 时为空数组；`wishes: null`
+- 点亮前：`ornaments` 只有外形与位置，**绝不含 wish/name**；`mine` 是本人祝福（含文字），无 token 时为空数组；`wishes: null`
 - 点亮后：`wishes` 为全部 `{id,slot,shape,color,wish,name,at}` 数组（`name` 可为空字符串），`witnessed` 为点亮见证人数
 - 点亮前 `ornaments` 与 `wishes` 数量一致，点亮后两者内容相同
 
 ### 6.3 `POST /api/wish`
 
 `Authorization` 必需。请求：`{"wish":"...","name":"可选","shape":"ball","color":"gold"}`。
-校验：wish trim 后 1–60 个字符（按码点）；name 0–12；枚举合法；每个 cid 最多 3 个愿望；
+校验：wish trim 后 1–60 个字符（按码点）；name 0–12；枚举合法；每个 cid 最多 3 个祝福；
 每 IP 每小时最多 20 次写操作。成功 `201`：
 
 ```json
@@ -173,7 +173,7 @@ export class TreeScene {
 - `[hidden]` 必须生效：`style.css` 已写 `[hidden]{display:none!important}`
 - 所有用户文字一律 `textContent` 写入，不拼 HTML（防 XSS）
 - 挂饰选择器按钮由 ui-dev 生成，`data-shape` / `data-color` 属性，选中态 `.is-active`
-- 墙卡片由 ui-dev 生成：`.wish-card`，点亮前他人卡片 `.is-locked`（显示 `??? 的愿望` + 锁），本人卡片 `.is-mine`
+- 墙卡片由 ui-dev 生成：`.wish-card`，点亮前他人卡片 `.is-locked`（显示 `??? 的祝福` + 锁），本人卡片 `.is-mine`
 
 ## 9. 开发 / 预览 / QA
 

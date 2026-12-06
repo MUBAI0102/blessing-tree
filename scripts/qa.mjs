@@ -1,19 +1,19 @@
 #!/usr/bin/env node
 /**
- * 「把愿望挂上树」端到端 QA（零依赖，Node ≥ 20）
+ * 「把祝福挂上树」端到端 QA（零依赖，Node ≥ 20）
  *
  *   CDP_PORT=9223 node scripts/qa.mjs
  *
  * 做的事：
- *   1. 在 8791 端口起一个独立的 server.mjs（DATA_FILE=.qa/qa-data.json），通过公开 API 预热 15 条愿望；
+ *   1. 在 8791 端口起一个独立的 server.mjs（DATA_FILE=.qa/qa-data.json），通过公开 API 预热 15 条祝福；
  *   2. 用常驻无头 Edge（CDP）在 390×844 / 1280×800 两种视口打开真实页面，走完整流程：
- *      首屏（倒计时/总数/growth/CTA）→ composer（挂饰/颜色/愿望/字数/署名）→ 挂上动画 →
- *      result 页 → 分享卡（1080×1440，内容含愿望与「第 N 个愿望」）→ 点亮前愿望墙
+ *      首屏（倒计时/总数/growth/CTA）→ composer（挂饰/颜色/祝福/字数/署名）→ 挂上动画 →
+ *      result 页 → 分享卡（1080×1440，内容含祝福与「第 N 个祝福」）→ 点亮前祝福墙
  *      （本人可读、他人 .is-locked 且 DOM 中不出现他人 wish/name）；
  *   3. 停服 → 用 LIGHT_AT 已过去的时间 + 同一份数据重启 → 打开页面验证缩短版揭幕、
  *      自动开墙、全量可读、树上挂饰点击联动（真实 canvas 点击 → 打开墙 + 卡片高亮）；
  *   4. 期间校验：控制台无 error、无 404、移动端无横向滚动、API 原始 JSON 不泄露他人文字
- *      （点亮前 ornaments 不含 wish/name）、点亮后 wishes 全量、点亮后写愿望 409 LOCKED；
+ *      （点亮前 ornaments 不含 wish/name）、点亮后 wishes 全量、点亮后写祝福 409 LOCKED；
  *   5. 截图统一输出 .qa/qa-*.png，结果汇总到 .qa/qa-report.json，失败时打印清晰断言信息。
  *
  * 前置：需要一个已运行的常驻无头 Edge（由 Lead 用更高权限启动）：
@@ -46,10 +46,10 @@ const LIT_START_AT = '2026-12-01T00:00:00+08:00';
 const LIT_LIGHT_AT = '2026-12-04T20:00:00+08:00';
 const SEED_COUNT = 15;
 
-const OWNER_WISH = '愿这棵树上的每个愿望都被看见。';
+const OWNER_WISH = '愿这棵树上的每个祝福都被看见。';
 const OWNER_NAME = '小粉';
 
-/* 预热的 15 条愿望：走真实 POST /api/wish（每 cid 最多 3 条 → 5 个 cid × 3 条）。
+/* 预热的 15 条祝福：走真实 POST /api/wish（每 cid 最多 3 条 → 5 个 cid × 3 条）。
  * 这些文字必须足够独特，才能用来断言「点亮前 DOM / API 原始 JSON 里不出现」。 */
 const SEED_WISHES = [
   '愿今年冬天，想见的人都能见到。',
@@ -513,7 +513,7 @@ async function seedWishes() {
         color: ['gold', 'ice', 'pearl', 'rose', 'pine', 'crimson'][i % 6],
       },
     });
-    must(created.status === 201, `预热第 ${i + 1} 条愿望成功（201）`, `${created.status} ${created.text.slice(0, 200)}`);
+    must(created.status === 201, `预热第 ${i + 1} 条祝福成功（201）`, `${created.status} ${created.text.slice(0, 200)}`);
     records.push(created.json.ornament);
   }
   return records;
@@ -595,10 +595,10 @@ async function phaseGrowingBrowser(seedRecords) {
   must(!hero.countdownHidden && hero.countdown.length > 0, '倒计时可见且有文案', hero);
   expect('倒计时含「天/时」单位（距 12/24 仍有天数）', /天/.test(hero.countdown) && /时/.test(hero.countdown), hero.countdown);
   expect('倒计时文案结构完整（距点亮 …）', hero.countdown.includes('距点亮'), hero.countdown);
-  must(/挂一个愿望/.test(hero.hang), 'CTA「挂一个愿望」可见', hero.hang);
+  must(/挂一个祝福/.test(hero.hang), 'CTA「挂一个祝福」可见', hero.hang);
   expect('次 CTA「看看这棵树」可见', /看看这棵树/.test(hero.wall), hero.wall);
   expect('点亮前注脚符合产品规则（只有你自己看得到）', /只有你自己看得到|只有你自己能看到/.test(hero.note), hero.note);
-  expect('站点标题默认「平安夜 · 愿望树」', hero.brand === '平安夜 · 愿望树', hero.brand);
+  expect('站点标题默认「平安夜 · 祝福树」', hero.brand === '平安夜 · 祝福树', hero.brand);
   await expectNoHorizontalScroll('首屏（390×844）');
   await shot('qa-01-hero-mobile.png');
 
@@ -619,7 +619,7 @@ async function phaseGrowingBrowser(seedRecords) {
   await setViewport(390, 844, 2, true);
   await sleep(600);
 
-  phase('A3 · composer：选挂饰 / 选颜色 / 写愿望 / 字数 / 署名');
+  phase('A3 · composer：选挂饰 / 选颜色 / 写祝福 / 字数 / 署名');
   await evaluate(String.raw`document.getElementById('btn-hang').click(), true`);
   await waitForExpr(String.raw`!document.getElementById('composer').hidden`, { timeout: 8000, label: 'composer 打开' });
   // 等 sheetUp（0.46s）入场动画结束，截图才是最终不透明状态
@@ -654,7 +654,7 @@ async function phaseGrowingBrowser(seedRecords) {
   expect('形状选中态 .is-active = star', selected.shape === 'star', selected);
   expect('颜色选中态 .is-active = ice', selected.color === 'ice', selected);
 
-  // 写入愿望 + 署名（触发 input 事件，让字数/状态联动）
+  // 写入祝福 + 署名（触发 input 事件，让字数/状态联动）
   const filled = await evaluate(String.raw`(() => {
     const wish = ${JSON.stringify(OWNER_WISH)};
     const name = ${JSON.stringify(OWNER_NAME)};
@@ -674,8 +674,8 @@ async function phaseGrowingBrowser(seedRecords) {
       nameMaxLength: ni.getAttribute('maxlength'),
     };
   })()`);
-  must(filled.wish === OWNER_WISH, '愿望已写入输入框', filled.wish);
-  expect('字数计数器 = 愿望码点数', filled.count === String(filled.expected), `${filled.count} != ${filled.expected}`);
+  must(filled.wish === OWNER_WISH, '祝福已写入输入框', filled.wish);
+  expect('字数计数器 = 祝福码点数', filled.count === String(filled.expected), `${filled.count} != ${filled.expected}`);
   expect('署名输入限制 12 字', filled.nameMaxLength === '12', filled.nameMaxLength);
   expect('署名已写入', filled.name === OWNER_NAME, filled.name);
 
@@ -701,7 +701,7 @@ async function phaseGrowingBrowser(seedRecords) {
   })()`);
   expect('composer 在 390×844 一屏显示（提交按钮在视口内）', composerFit.submitVisible, composerFit);
   expect('composer 面板无需内部滚动', !composerFit.panelScrollable, composerFit);
-  expect('composer 署名 / 愿望输入框都在首屏视口内', composerFit.nameVisible && composerFit.wishVisible, composerFit);
+  expect('composer 署名 / 祝福输入框都在首屏视口内', composerFit.nameVisible && composerFit.wishVisible, composerFit);
 
   await expectNoHorizontalScroll('composer（390×844）');
   await shot('qa-03-composer-mobile.png');
@@ -735,17 +735,17 @@ async function phaseGrowingBrowser(seedRecords) {
       toast: g('toast').hidden ? '' : clean(g('toast').textContent),
     };
   })()`);
-  must(result.wish === OWNER_WISH, 'result 页显示刚写的愿望', result.wish);
+  must(result.wish === OWNER_WISH, 'result 页显示刚写的祝福', result.wish);
   expect(`result 页序号 = 第 ${expectedNo} 个`, result.no === String(expectedNo), `${result.no} != ${expectedNo}`);
   expect('result 页标题含「挂上树了」', /挂上树了/.test(result.title), result.title);
-  expect('result 页 kicker 为「愿望已封存」', result.kicker === '愿望已封存', result.kicker);
+  expect('result 页 kicker 为「祝福已封存」', result.kicker === '祝福已封存', result.kicker);
   expect('result 页有「生成我的封存卡」按钮', /封存卡/.test(result.shareBtn), result.shareBtn);
   expect('result 页挂饰 canvas 已放大绘制', Array.isArray(result.ornamentCanvas) && result.ornamentCanvas[0] > 0, result.ornamentCanvas);
   expect('提交后没有错误 toast', result.toast === '', result.toast);
   await expectNoHorizontalScroll('result（390×844）');
   await shot('qa-05-result-mobile.png');
 
-  phase('A5 · 分享卡（1080×1440、含愿望与「第 N 个愿望」）');
+  phase('A5 · 分享卡（1080×1440、含祝福与「第 N 个祝福」）');
   // 在页面里 hook fillText，收集分享卡实际绘制的文字（不改产品文件，只在 QA 运行时注入）
   await evaluate(String.raw`(() => {
     window.__qaFillTexts = [];
@@ -780,28 +780,28 @@ async function phaseGrowingBrowser(seedRecords) {
   })()`);
   must(share.width === 1080 && share.height === 1440, '分享卡尺寸 = 1080×1440', `${share.width}×${share.height}`);
   expect('分享卡为 data URL（长按可存图）', share.srcPrefix.startsWith('data:image/'), share.srcPrefix);
-  must(share.texts.includes(OWNER_WISH), '分享卡内容包含愿望正文', share.texts.slice(0, 400));
-  must(share.texts.includes(`第 ${expectedNo} 个愿望`), `分享卡内容包含「第 ${expectedNo} 个愿望」`, share.texts.slice(0, 400));
+  must(share.texts.includes(OWNER_WISH), '分享卡内容包含祝福正文', share.texts.slice(0, 400));
+  must(share.texts.includes(`第 ${expectedNo} 个祝福`), `分享卡内容包含「第 ${expectedNo} 个祝福」`, share.texts.slice(0, 400));
   expect('分享卡含署名', share.texts.includes(OWNER_NAME), share.texts.slice(0, 200));
   expect('分享卡绘制调用足够多（不是空图）', share.drawCalls > 50, share.drawCalls);
   expect('长按保存提示存在', /长按/.test(share.hint), share.hint);
   await expectNoHorizontalScroll('分享卡弹窗（390×844）');
   await shot('qa-06-share-card-mobile.png');
 
-  // 关掉分享卡 + result，进入愿望墙
+  // 关掉分享卡 + result，进入祝福墙
   await evaluate(String.raw`document.querySelector('#share-modal [data-close]').click(), true`);
   await waitForExpr(String.raw`document.getElementById('share-modal').hidden`, { timeout: 5000, label: '分享卡关闭' });
   await evaluate(String.raw`document.querySelector('#result [data-close]').click(), true`);
   await waitForExpr(String.raw`document.getElementById('result').hidden`, { timeout: 5000, label: 'result 关闭' });
   await sleep(300);
 
-  phase('A6 · 点亮前愿望墙：本人可读、他人锁定且不泄露文字');
+  phase('A6 · 点亮前祝福墙：本人可读、他人锁定且不泄露文字');
   const totalGrowing = (await http('/api/state')).json.total;
   await evaluate(String.raw`document.getElementById('btn-wall').click(), true`);
-  await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 8000, label: '愿望墙打开' });
+  await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 8000, label: '祝福墙打开' });
   await waitForExpr(
     String.raw`document.querySelectorAll('#wall-grid .wish-card:not(.is-skeleton)').length >= ${totalGrowing}`,
-    { timeout: 12000, label: `愿望墙渲染 ${totalGrowing} 张卡片` }
+    { timeout: 12000, label: `祝福墙渲染 ${totalGrowing} 张卡片` }
   );
   await sleep(400);
 
@@ -828,18 +828,18 @@ async function phaseGrowingBrowser(seedRecords) {
     };
   })()`);
 
-  must(wall.open, '愿望墙已打开');
+  must(wall.open, '祝福墙已打开');
   must(wall.count === totalGrowing, `卡片数 = total（${totalGrowing}）`, `${wall.count} != ${totalGrowing}`);
   must(wall.mineCount === 1, '本人卡片恰好 1 张（.is-mine）', wall.mineCount);
   must(wall.lockedCount === SEED_COUNT, `他人卡片全部锁定（${SEED_COUNT} 张 .is-locked）`, wall.lockedCount);
   must(wall.mineWish === OWNER_WISH, '本人卡片文字可读且正确', wall.mineWish);
   expect('本人卡片署名正确', wall.mineAuthor === OWNER_NAME, wall.mineAuthor);
-  expect('锁定卡片显示「??? 的愿望」', wall.lockedTexts.every((text) => text.includes('???')), wall.lockedTexts.slice(0, 3));
+  expect('锁定卡片显示「??? 的祝福」', wall.lockedTexts.every((text) => text.includes('???')), wall.lockedTexts.slice(0, 3));
   expect('锁定卡片不显示作者', wall.lockedWithAuthor === 0, wall.lockedWithAuthor);
   expect('锁定卡片标注「点亮后可见」', wall.lockLabels.every((text) => /点亮后可见/.test(text)), wall.lockLabels.slice(0, 3));
-  expect('墙标题为「愿望都在这里」', wall.wallTitle === '愿望都在这里', wall.wallTitle);
-  expect(`墙计数为「${totalGrowing} 个愿望」`, wall.wallCount.includes(`${totalGrowing} 个愿望`), wall.wallCount);
-  expect('封存中的 kicker', /封存中的愿望/.test(wall.wallKicker), wall.wallKicker);
+  expect('墙标题为「祝福都在这里」', wall.wallTitle === '祝福都在这里', wall.wallTitle);
+  expect(`墙计数为「${totalGrowing} 个祝福」`, wall.wallCount.includes(`${totalGrowing} 个祝福`), wall.wallCount);
+  expect('封存中的 kicker', /封存中的祝福/.test(wall.wallKicker), wall.wallKicker);
 
   // 打开墙时顶栏要收起，否则会和墙头大标题叠字
   await sleep(400);
@@ -868,7 +868,7 @@ async function phaseGrowingBrowser(seedRecords) {
   const leakedNameInDom = SEED_NAMES.filter((name) => wall.bodyText.includes(name));
   expect('墙 DOM 文本不出现任何他人 wish', leakedWishInDom.length === 0, leakedWishInDom);
   expect('页面 DOM 文本不出现任何他人 name', leakedNameInDom.length === 0, leakedNameInDom);
-  await expectNoHorizontalScroll('点亮前愿望墙（390×844）');
+  await expectNoHorizontalScroll('点亮前祝福墙（390×844）');
   await shot('qa-07-wall-growing-mobile.png');
 
   phase('A7 · 点亮前 API（带本人 token）与页面一致');
@@ -877,12 +877,12 @@ async function phaseGrowingBrowser(seedRecords) {
   const mineState = await http('/api/state', { token });
   must(mineState.status === 200, 'GET /api/state（带 token）200', mineState.status);
   const mine = mineState.json;
-  expect('mine 含本人愿望文字', Array.isArray(mine.mine) && mine.mine.length === 1 && mine.mine[0].wish === OWNER_WISH, mine.mine);
+  expect('mine 含本人祝福文字', Array.isArray(mine.mine) && mine.mine.length === 1 && mine.mine[0].wish === OWNER_WISH, mine.mine);
   expect('mine 含本人署名', mine.mine?.[0]?.name === OWNER_NAME, mine.mine?.[0]?.name);
   expect('带 token 时 ornaments 仍不含 wish/name', (mine.ornaments || []).every((o) => !('wish' in o) && !('name' in o)));
   expect('wishes 仍为 null', mine.wishes === null, mine.wishes);
   const mineRaw = mineState.text;
-  expect('原始 JSON 只在自己的 mine 里出现愿望一次', (mineRaw.split(OWNER_WISH).length - 1) === 1, mineRaw.split(OWNER_WISH).length - 1);
+  expect('原始 JSON 只在自己的 mine 里出现祝福一次', (mineRaw.split(OWNER_WISH).length - 1) === 1, mineRaw.split(OWNER_WISH).length - 1);
   const leakedMineRaw = SEED_WISHES.filter((wish) => mineRaw.includes(wish));
   expect('带 token 的原始 JSON 仍不含他人 wish', leakedMineRaw.length === 0, leakedMineRaw);
   expect('带 token 时 total 正确', mine.total === totalGrowing, `${mine.total} != ${totalGrowing}`);
@@ -920,7 +920,7 @@ async function phaseGrowingBrowser(seedRecords) {
     phase: document.body.dataset.phase || '',
   }))()`);
   expect('点亮前站点标题联动为「小粉的圣诞树」', titled.brand === `${OWNER_NAME}的圣诞树`, titled.brand);
-  expect('浏览器标题联动为「小粉的圣诞树 · 把愿望挂上树」', titled.docTitle === `${OWNER_NAME}的圣诞树 · 把愿望挂上树`, titled.docTitle);
+  expect('浏览器标题联动为「小粉的圣诞树 · 把祝福挂上树」', titled.docTitle === `${OWNER_NAME}的圣诞树 · 把祝福挂上树`, titled.docTitle);
   expect('重新加载后阶段仍为 growing', titled.phase === 'growing', titled.phase);
   expect('重新加载后身份 token 保留', titled.token === token, titled.token?.slice(0, 10));
   await expectNoHorizontalScroll('改名后的首屏（390×844）');
@@ -940,12 +940,12 @@ async function restartToLit() {
   await stopServer();
   const health = await startServer({ START_AT: LIT_START_AT, LIGHT_AT: LIT_LIGHT_AT }, 'lit');
   must(health.phase === 'lit', '重启后 /api/health phase = lit', health.phase);
-  must(health.total === SEED_COUNT + 1, '重启后数据不丢（16 条愿望）', health.total);
+  must(health.total === SEED_COUNT + 1, '重启后数据不丢（16 条祝福）', health.total);
   return health;
 }
 
 async function phaseLitApi(expectedNo, ownerToken) {
-  phase('B1 · 点亮后 API 断言（wishes 全量、写愿望 409 LOCKED）');
+  phase('B1 · 点亮后 API 断言（wishes 全量、写祝福 409 LOCKED）');
   const anonymous = await http('/api/state');
   must(anonymous.status === 200 && anonymous.json, 'GET /api/state 匿名可用（200）', anonymous.status);
   const state = anonymous.json;
@@ -955,20 +955,20 @@ async function phaseLitApi(expectedNo, ownerToken) {
   expect('ornaments 与 wishes 数量一致', Array.isArray(state.ornaments) && state.ornaments.length === state.wishes?.length, state.ornaments?.length);
   expect('每条 wishes 都含 wish 文本', (state.wishes || []).every((item) => typeof item.wish === 'string' && item.wish.length > 0));
   const missing = SEED_WISHES.filter((wish) => !anonymous.text.includes(wish));
-  expect('原始 JSON 含全部预热愿望', missing.length === 0, missing);
+  expect('原始 JSON 含全部预热祝福', missing.length === 0, missing);
   expect('点亮后匿名 mine = []', Array.isArray(state.mine) && state.mine.length === 0, state.mine);
   expect('点亮后 ornaments 也带上全文（与 wishes 一致）', (state.ornaments || []).every((item) => typeof item.wish === 'string'));
   expect('重启后 site.hostName 持久化为「小粉」', state.site?.hostName === OWNER_NAME, state.site);
   expect('重启后 site.title =「小粉的圣诞树」', state.site?.title === `${OWNER_NAME}的圣诞树`, state.site);
 
-  // 点亮后写愿望必须 409 LOCKED（用页面身份）
+  // 点亮后写祝福必须 409 LOCKED（用页面身份）
   const witnessSession = await http('/api/session', { method: 'POST', body: {} });
   must(witnessSession.status === 200, '点亮后可创建身份（用于写/见证断言）', witnessSession.status);
   const token = witnessSession.json.token;
   const forbidden = await http('/api/wish', {
     method: 'POST',
     token,
-    body: { wish: '点亮之后不该还能挂愿望', shape: 'ball', color: 'gold' },
+    body: { wish: '点亮之后不该还能挂祝福', shape: 'ball', color: 'gold' },
   });
   expect('点亮后 POST /api/wish → 409', forbidden.status === 409, forbidden.status);
   expect('409 的 error.code = LOCKED', forbidden.json?.error?.code === 'LOCKED', forbidden.json);
@@ -976,12 +976,12 @@ async function phaseLitApi(expectedNo, ownerToken) {
   // 管理页能读到全部文字
   const admin = await http(`/admin?key=${encodeURIComponent(ADMIN_KEY)}`);
   expect('GET /admin?key= 200', admin.status === 200, admin.status);
-  expect('管理页含预热愿望全文', admin.text.includes(SEED_WISHES[0]) && admin.text.includes(OWNER_WISH));
+  expect('管理页含预热祝福全文', admin.text.includes(SEED_WISHES[0]) && admin.text.includes(OWNER_WISH));
   const adminJson = await http(`/api/admin/wishes?key=${encodeURIComponent(ADMIN_KEY)}`);
   expect('GET /api/admin/wishes 200 且 total 正确', adminJson.status === 200 && adminJson.json?.total === SEED_COUNT + 1, adminJson.json?.total);
   const ownerState = await http('/api/state', { token: ownerToken });
-  expect('重启后本人 token 仍有效，mine 含本人愿望', ownerState.status === 200 && ownerState.json?.mine?.[0]?.wish === OWNER_WISH, ownerState.json?.mine);
-  expect('点亮后 mine 仍只返回自己的愿望', Array.isArray(ownerState.json?.mine) && ownerState.json.mine.length === 1, ownerState.json?.mine?.length);
+  expect('重启后本人 token 仍有效，mine 含本人祝福', ownerState.status === 200 && ownerState.json?.mine?.[0]?.wish === OWNER_WISH, ownerState.json?.mine);
+  expect('点亮后 mine 仍只返回自己的祝福', Array.isArray(ownerState.json?.mine) && ownerState.json.mine.length === 1, ownerState.json?.mine?.length);
   return { expectedNo };
 }
 
@@ -1009,15 +1009,15 @@ async function phaseLitBrowser(seedRecords, ownerToken) {
   })()`);
   must(reveal.open, '揭幕层已显示');
   expect('揭幕标题 = 点亮', reveal.title === '点亮', reveal.title);
-  expect('首次进入点亮页显示缩短版文案「所有的愿望，一起亮了」', reveal.sub.includes('所有的愿望，一起亮了'), reveal.sub);
+  expect('首次进入点亮页显示缩短版文案「所有的祝福，一起亮了」', reveal.sub.includes('所有的祝福，一起亮了'), reveal.sub);
   expect('揭幕时 body.is-revealing', reveal.bodyRevealing);
   expect('揭幕时还没切到 is-lit（动画进行中）', !reveal.bodyLit);
   expect('有跳过按钮', reveal.skipVisible);
-  expect('揭幕时愿望墙还没打开', await evaluate(String.raw`document.getElementById('wall').hidden`));
+  expect('揭幕时祝福墙还没打开', await evaluate(String.raw`document.getElementById('wall').hidden`));
 
   // 揭幕时长由「导航前注入的时间线探针」测量（见 installTimelineProbe）：
   // elapsed = #wall 首次可见 − #reveal 首次可见，与 CDP evaluate / 截图耗时无关。
-  await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 20000, label: '揭幕后自动打开愿望墙（无人工点击）' });
+  await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 20000, label: '揭幕后自动打开祝福墙（无人工点击）' });
   const revealRecord = await evaluate(String.raw`(() => {
     const data = window.__qaTimeline || {};
     const before = (data.visibility || []).filter((item) => data.revealAt !== null && item.at <= (data.wallAt || Infinity));
@@ -1071,11 +1071,11 @@ async function phaseLitBrowser(seedRecords, ownerToken) {
   await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 25000, label: '第二次揭幕自动开墙' });
   assertPhaseClean('揭幕截图 B2b（页面）');
 
-  phase('B3 · 点亮后愿望墙：全量可读 + 与树联动');
+  phase('B3 · 点亮后祝福墙：全量可读 + 与树联动');
   const totalLit = SEED_COUNT + 1;
   await waitForExpr(
     String.raw`document.querySelectorAll('#wall-grid .wish-card:not(.is-skeleton)').length >= ${totalLit}`,
-    { timeout: 15000, label: `点亮后愿望墙渲染 ${totalLit} 张卡片` }
+    { timeout: 15000, label: `点亮后祝福墙渲染 ${totalLit} 张卡片` }
   );
   await sleep(500);
 
@@ -1103,19 +1103,19 @@ async function phaseLitBrowser(seedRecords, ownerToken) {
     };
   })()`);
 
-  must(wall.open, '点亮后愿望墙已打开');
+  must(wall.open, '点亮后祝福墙已打开');
   must(wall.count === totalLit, `点亮后卡片数 = ${totalLit}`, `${wall.count} != ${totalLit}`);
   must(wall.lockedCount === 0, '点亮后没有锁定卡片（.is-locked = 0）', wall.lockedCount);
   expect('点亮后全部卡片可点击（联动树）', wall.clickableCount === totalLit, wall.clickableCount);
-  expect('点亮后每张卡片都有愿望文字', wall.emptyTexts === 0, wall.emptyTexts);
-  expect('墙标题为「所有的愿望都亮了」', wall.wallTitle === '所有的愿望都亮了', wall.wallTitle);
-  expect(`墙计数为「${totalLit} 个愿望 · 全部打开」`, wall.wallCount.includes(`${totalLit} 个愿望`) && wall.wallCount.includes('全部打开'), wall.wallCount);
+  expect('点亮后每张卡片都有祝福文字', wall.emptyTexts === 0, wall.emptyTexts);
+  expect('墙标题为「所有的祝福都亮了」', wall.wallTitle === '所有的祝福都亮了', wall.wallTitle);
+  expect(`墙计数为「${totalLit} 个祝福 · 全部打开」`, wall.wallCount.includes(`${totalLit} 个祝福`) && wall.wallCount.includes('全部打开'), wall.wallCount);
   expect('点亮后底部文案「平安夜快乐」', /平安夜快乐/.test(wall.wallFoot), wall.wallFoot);
 
   const missingLit = SEED_WISHES.filter((wish) => !wall.gridText.includes(wish));
-  expect('点亮后 DOM 含全部预热愿望全文', missingLit.length === 0, missingLit);
+  expect('点亮后 DOM 含全部预热祝福全文', missingLit.length === 0, missingLit);
 
-  // 每条预热愿望都能按 id 找到卡片，且名字/文字对应
+  // 每条预热祝福都能按 id 找到卡片，且名字/文字对应
   const seedMismatch = [];
   for (let i = 0; i < seedRecords.length; i += 1) {
     const record = seedRecords[i];
@@ -1124,15 +1124,15 @@ async function phaseLitBrowser(seedRecords, ownerToken) {
       seedMismatch.push(`缺卡片 ${record.id}`);
       continue;
     }
-    if (card.text !== SEED_WISHES[i]) seedMismatch.push(`愿望不符 ${record.id}`);
+    if (card.text !== SEED_WISHES[i]) seedMismatch.push(`祝福不符 ${record.id}`);
     if (!card.author || !card.author.includes(SEED_NAMES[i])) seedMismatch.push(`署名不符 ${record.id}: ${card.author}`);
   }
-  expect('每条预热愿望都出现在正确卡片上（文字 + 署名）', seedMismatch.length === 0, seedMismatch.slice(0, 5));
+  expect('每条预热祝福都出现在正确卡片上（文字 + 署名）', seedMismatch.length === 0, seedMismatch.slice(0, 5));
   const litMine = Object.values(wall.byId).find((card) => card.cls.includes('is-mine'));
   expect('本人卡片点亮后仍可读', litMine && litMine.text === OWNER_WISH, litMine);
   expect('点亮后可见全部署名（页面出现种子署名）', SEED_NAMES.slice(0, 3).every((name) => wall.bodyText.includes(name)), wall.bodyText.slice(0, 200));
 
-  // 点亮态 hero：不再出现「再挂一个愿望」，主按钮改为「看看所有人的愿望」，标题带发起人名字
+  // 点亮态 hero：不再出现「再挂一个祝福」，主按钮改为「看看所有人的祝福」，标题带发起人名字
   const heroLit = await evaluate(String.raw`(() => {
     const g = (id) => document.getElementById(id);
     const clean = (text) => String(text || '').replace(/\s+/g, ' ').trim();
@@ -1152,18 +1152,18 @@ async function phaseLitBrowser(seedRecords, ownerToken) {
       growthLabel: clean(g('stat-growth').parentElement.querySelector('.stat-label')?.textContent),
     };
   })()`);
-  expect('点亮态主 CTA 为「看看所有人的愿望」', heroLit.hang === '看看所有人的愿望', heroLit.hang);
-  expect('点亮态 hero 不出现「再挂一个愿望」', !/再挂/.test(heroLit.hang) && !/再挂/.test(heroLit.heroTitle), heroLit);
+  expect('点亮态主 CTA 为「看看所有人的祝福」', heroLit.hang === '看看所有人的祝福', heroLit.hang);
+  expect('点亮态 hero 不出现「再挂一个祝福」', !/再挂/.test(heroLit.hang) && !/再挂/.test(heroLit.heroTitle), heroLit);
   expect('点亮态隐藏第二个「看看这棵树」按钮', heroLit.wallHidden === true, heroLit.wallHidden);
-  expect('点亮态 hero 标题为「愿望都亮了」', heroLit.heroTitle === '愿望都亮了', heroLit.heroTitle);
+  expect('点亮态 hero 标题为「祝福都亮了」', heroLit.heroTitle === '祝福都亮了', heroLit.heroTitle);
   expect('点亮态站点标题为「小粉的圣诞树」', heroLit.brand === `${OWNER_NAME}的圣诞树`, heroLit.brand);
-  expect('点亮态浏览器标题为「小粉的圣诞树 · 把愿望挂上树」', heroLit.docTitle === `${OWNER_NAME}的圣诞树 · 把愿望挂上树`, heroLit.docTitle);
+  expect('点亮态浏览器标题为「小粉的圣诞树 · 把祝福挂上树」', heroLit.docTitle === `${OWNER_NAME}的圣诞树 · 把祝福挂上树`, heroLit.docTitle);
   expect('点亮态 eyebrow 为「日期 · 已点亮」', /已点亮$/.test(heroLit.eyebrow), heroLit.eyebrow);
-  expect('点亮态副标题只留一句「N 个愿望，一起亮着。」', /^\d+ 个愿望，一起亮着。$/.test(heroLit.heroSub), heroLit.heroSub);
+  expect('点亮态副标题只留一句「N 个祝福，一起亮着。」', /^\d+ 个祝福，一起亮着。$/.test(heroLit.heroSub), heroLit.heroSub);
   expect('点亮态隐藏统计块（不再重复 40/100%）', heroLit.statsHidden === true, heroLit.statsHidden);
   expect('点亮态隐藏注脚（不显示发起人/见证序号）', heroLit.noteHidden === true, heroLit.noteHidden);
 
-  await expectNoHorizontalScroll('点亮后愿望墙（390×844）');
+  await expectNoHorizontalScroll('点亮后祝福墙（390×844）');
   await shot('qa-09-wall-lit-mobile.png');
 
   // 点亮见证 API：页面 cid 已是最早的见证者，POST /api/witness 应返回 ordinal = 1
@@ -1176,7 +1176,7 @@ async function phaseLitBrowser(seedRecords, ownerToken) {
   assertPhaseClean('点亮后 B3（页面）');
   phase('B4 · 树上挂饰点击联动（真实 canvas 点击）');
   await evaluate(String.raw`document.getElementById('btn-wall-back').click(), true`);
-  await waitForExpr(String.raw`document.getElementById('wall').hidden`, { timeout: 8000, label: '愿望墙关闭，回到树' });
+  await waitForExpr(String.raw`document.getElementById('wall').hidden`, { timeout: 8000, label: '祝福墙关闭，回到树' });
   await sleep(300);
 
   // 在页面里用同尺寸离屏 canvas 复算槽位屏幕坐标（确定性槽位 → 与真实场景一致）
@@ -1186,7 +1186,7 @@ async function phaseLitBrowser(seedRecords, ownerToken) {
     const state = await (await fetch('/api/state', { cache: 'no-store' })).json();
     const list = Array.isArray(state.wishes) && state.wishes.length ? state.wishes : state.ornaments || [];
     if (!list.length) return { ok: false, reason: '没有挂饰' };
-    // 选最后一条愿望：点击后墙会滚到靠底部的卡片，截图能和「点亮后墙顶部」区分开
+    // 选最后一条祝福：点击后墙会滚到靠底部的卡片，截图能和「点亮后墙顶部」区分开
     const item = list[list.length - 1];
     const { TreeScene } = await import('/js/tree.js');
     const probe = document.createElement('canvas');
@@ -1243,8 +1243,8 @@ async function phaseLitBrowser(seedRecords, ownerToken) {
 
   // 点击后：墙自动打开 → 卡片渲染 → .is-flash 高亮（分块渲染 + refreshState 重绘，给足余量）
   must(
-    await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 10000, label: '点击树上挂饰后愿望墙打开' }).then(() => true).catch(() => false),
-    '点击树上挂饰后愿望墙自动打开'
+    await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 10000, label: '点击树上挂饰后祝福墙打开' }).then(() => true).catch(() => false),
+    '点击树上挂饰后祝福墙自动打开'
   );
   let linkage = null;
   const linkageDeadline = Date.now() + 8000;
@@ -1267,7 +1267,7 @@ async function phaseLitBrowser(seedRecords, ownerToken) {
   );
   // 等墙的入场过渡结束再截图（.is-flash 会保持 2.2s）
   await sleep(900);
-  await expectNoHorizontalScroll('树点击联动后的愿望墙（390×844）');
+  await expectNoHorizontalScroll('树点击联动后的祝福墙（390×844）');
   await shot('qa-10-tree-click-mobile.png');
   await sleep(1200);
 
@@ -1300,9 +1300,9 @@ async function phaseLitBrowser(seedRecords, ownerToken) {
       wallHidden: Boolean(document.getElementById('btn-wall').hidden),
     };
   })()`);
-  expect('桌面端点亮态主 CTA =「看看所有人的愿望」', desktopChrome.hang === '看看所有人的愿望', desktopChrome.hang);
+  expect('桌面端点亮态主 CTA =「看看所有人的祝福」', desktopChrome.hang === '看看所有人的祝福', desktopChrome.hang);
   expect('桌面端点亮态标题为「小粉的圣诞树」', desktopChrome.brand === `${OWNER_NAME}的圣诞树`, desktopChrome.brand);
-  expect('桌面端点亮态浏览器标题含发起人名字', desktopChrome.docTitle === `${OWNER_NAME}的圣诞树 · 把愿望挂上树`, desktopChrome.docTitle);
+  expect('桌面端点亮态浏览器标题含发起人名字', desktopChrome.docTitle === `${OWNER_NAME}的圣诞树 · 把祝福挂上树`, desktopChrome.docTitle);
   expect('桌面端点亮态隐藏「看看这棵树」按钮', desktopChrome.wallHidden === true, desktopChrome.wallHidden);
   await expectNoHorizontalScroll('点亮后（1280×800）');
   await shot('qa-11-lit-desktop.png');
@@ -1379,13 +1379,13 @@ function printReport() {
       '| --- | --- |',
       '| qa-01-hero-mobile.png | 点亮前首屏 390×844（倒计时/总数/growth/CTA） |',
       '| qa-02-hero-desktop.png | 点亮前首屏 1280×800 |',
-      '| qa-03-composer-mobile.png | composer 390×844（一屏、已选星星+冰蓝、已填愿望与署名） |',
+      '| qa-03-composer-mobile.png | composer 390×844（一屏、已选星星+冰蓝、已填祝福与署名） |',
       '| qa-04-composer-desktop.png | composer 1280×800 |',
-      '| qa-05-result-mobile.png | 挂上动画后的 result 页（第 N 个愿望） |',
+      '| qa-05-result-mobile.png | 挂上动画后的 result 页（第 N 个祝福） |',
       '| qa-06-share-card-mobile.png | 分享卡弹窗（1080×1440 canvas） |',
-      '| qa-07-wall-growing-mobile.png | 点亮前愿望墙（本人可读 / 他人锁定） |',
-      '| qa-08-reveal-mobile.png | 点亮揭幕（缩短版，文案「所有的愿望，一起亮了」） |',
-      '| qa-09-wall-lit-mobile.png | 点亮后愿望墙（全量可读） |',
+      '| qa-07-wall-growing-mobile.png | 点亮前祝福墙（本人可读 / 他人锁定） |',
+      '| qa-08-reveal-mobile.png | 点亮揭幕（缩短版，文案「所有的祝福，一起亮了」） |',
+      '| qa-09-wall-lit-mobile.png | 点亮后祝福墙（全量可读） |',
       '| qa-10-tree-click-mobile.png | 点击树上挂饰后自动开墙并高亮对应卡片 |',
       '| qa-11-lit-desktop.png | 点亮后桌面 1280×800 |',
       '| qa-12-title-mobile.png | `/admin` 设置发起人名字后的标题联动 |',
@@ -1408,7 +1408,7 @@ function printReport() {
 }
 
 async function main() {
-  console.log('「把愿望挂上树」端到端 QA');
+  console.log('「把祝福挂上树」端到端 QA');
   console.log(`  项目目录：${ROOT}`);
   console.log(`  临时服务器：${BASE}（DATA_FILE=.qa/qa-data.json）`);
   console.log(`  截图目录：.qa/`);
@@ -1433,7 +1433,7 @@ async function main() {
     phase('A0 · 启动点亮前服务 + 数据预热');
     await startServer({}, 'growing');
     seedRecords = await seedWishes();
-    must(seedRecords.length === SEED_COUNT, `预热 ${SEED_COUNT} 条愿望`, seedRecords.length);
+    must(seedRecords.length === SEED_COUNT, `预热 ${SEED_COUNT} 条祝福`, seedRecords.length);
     await phaseGrowingApi(seedRecords);
 
     const growing = await phaseGrowingBrowser(seedRecords);

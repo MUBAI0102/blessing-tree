@@ -53,8 +53,8 @@ async function main() {
   log(config.siteTitle);
   log(`phase=${clock.phaseOf(now)} now=${new Date(now).toISOString()} lightAt=${new Date(config.lightAt).toISOString()} growth=${clock.growthOf(now)}`);
   log(storage.kind === 'file'
-    ? `data file: ${storage.file}（已有 ${store.size} 个愿望）`
-    : `storage: Upstash Redis（key=${storage.key}，已有 ${store.size} 个愿望）`);
+    ? `data file: ${storage.file}（已有 ${store.size} 条祝福）`
+    : `storage: Upstash Redis（key=${storage.key}，已有 ${store.size} 条祝福）`);
   log(`static dir: ${config.staticDir}`);
   log(config.adminKey ? 'admin: /admin?key=***（ADMIN_KEY 已配置）' : 'admin: 未启用（未配置 ADMIN_KEY）');
   log(`listening on http://127.0.0.1:${port}（绑定 ${config.bindHost}:${port}）`);

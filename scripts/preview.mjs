@@ -95,7 +95,7 @@ seq = ornaments.length;
 
 const state = () => ({
   site: {
-    title: process.env.SITE_TITLE || '平安夜 · 愿望树',
+    title: process.env.SITE_TITLE || '平安夜 · 祝福树',
     hostName: process.env.HOST_NAME || '',
     startAt: now - 16 * 86400_000,
     lightAt: PHASE === 'lit' ? now - 3600_000 : now + 19 * 86400_000,

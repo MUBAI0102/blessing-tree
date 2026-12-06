@@ -1,11 +1,11 @@
 /**
- * 把愿望挂上树 · 前端交互（零依赖，原生 ES module）
+ * 把祝福挂上树 · 前端交互（零依赖，原生 ES module）
  *
  * 职责：
  *   - 身份（localStorage cid + token，POST /api/session）
  *   - GET /api/state 首屏渲染、服务端时间倒计时、growth/total
- *   - 挂愿望：挂饰选择器、预览、校验、POST /api/wish、飞入动画、结果页
- *   - 愿望墙：点亮前「本人可读 / 他人锁定」，点亮后全部可读，与树上挂饰互相联动
+ *   - 挂祝福：挂饰选择器、预览、校验、POST /api/wish、飞入动画、结果页
+ *   - 祝福墙：点亮前「本人可读 / 他人锁定」，点亮后全部可读，与树上挂饰互相联动
  *   - 12/24 20:00 自动揭幕；点亮态进入时播放缩短版揭幕并打开墙
  *   - 分享卡（sharecard.js）、toast、弹层焦点管理、微信 / iOS 兼容
  *
@@ -31,7 +31,7 @@ const MAX_WISHES = 3;
 const MAX_SLOTS = 999;
 const WISH_MAX = 60;
 const NAME_MAX = 12;
-const DEFAULT_TITLE = '平安夜 · 愿望树';
+const DEFAULT_TITLE = '平安夜 · 祝福树';
 const EASE_FALLBACK = 700;
 const CLOCK_TICK = 500;
 
@@ -100,7 +100,7 @@ const STAT_LABELS = {
   growth: el.statGrowth && el.statGrowth.parentNode ? el.statGrowth.parentNode.querySelector('.stat-label') : null,
 };
 const STAT_LABEL_DEFAULT = {
-  total: (STAT_LABELS.total && STAT_LABELS.total.textContent.trim()) || '个愿望已封存',
+  total: (STAT_LABELS.total && STAT_LABELS.total.textContent.trim()) || '个祝福已封存',
   growth: (STAT_LABELS.growth && STAT_LABELS.growth.textContent.trim()) || '树已长成',
 };
 
@@ -611,7 +611,7 @@ function drawOrnament(canvas, shape, color, { zoom = 1, mode } = {}) {
 /**
  * 站点显示名：
  *   - 发起人填了名字（hostName 非空字符串）→「小粉的圣诞树」
- *   - 没填 → 用服务端给的 site.title（默认「平安夜 · 愿望树」）
+ *   - 没填 → 用服务端给的 site.title（默认「平安夜 · 祝福树」）
  */
 function siteDisplayTitle() {
   const site = S.state && S.state.site;
@@ -621,11 +621,11 @@ function siteDisplayTitle() {
   return site.title || DEFAULT_TITLE;
 }
 
-/** 浏览器标签页标题：有发起人时带「· 把愿望挂上树」，没有则用站点名本身 */
+/** 浏览器标签页标题：有发起人时带「· 把祝福挂上树」，没有则用站点名本身 */
 function siteDocumentTitle() {
   const site = S.state && S.state.site;
   const hostName = site && typeof site.hostName === 'string' ? site.hostName.trim() : '';
-  if (hostName) return `${hostName}的圣诞树 · 把愿望挂上树`;
+  if (hostName) return `${hostName}的圣诞树 · 把祝福挂上树`;
   return (site && site.title) || DEFAULT_TITLE;
 }
 
@@ -699,14 +699,14 @@ function renderChrome({ animate = false, prevTotal = 0 } = {}) {
   setText(el.heroEyebrow, lit ? `${lightDateLabel()} · 已点亮` : '2026 · 平安夜');
   setHeroTitle(lit);
   if (lit) {
-    // 点亮后首屏只留一行：N 个愿望，一起亮着。
-    setText(el.heroSub, total > 0 ? `${total} 个愿望，一起亮着。` : '树亮了，还没有愿望。');
+    // 点亮后首屏只留一行：N 个祝福，一起亮着。
+    setText(el.heroSub, total > 0 ? `${total} 个祝福，一起亮着。` : '树亮了，还没有祝福。');
   } else if (mine > 0) {
-    setRich(el.heroSub, '你的愿望已经挂上去了。', '点亮之前，谁也看不到它——除了你。');
+    setRich(el.heroSub, '你的祝福已经挂上去了。', '点亮之前，谁也看不到它——除了你。');
   } else {
-    setRich(el.heroSub, '这棵树从今天开始长。', '挂上你的愿望，12 月 24 日 20:00，一起点亮。');
+    setRich(el.heroSub, '这棵树从今天开始长。', '挂上你的祝福，12 月 24 日 20:00，一起点亮。');
   }
-  setText(STAT_LABELS.total, lit ? '个愿望已点亮' : STAT_LABEL_DEFAULT.total);
+  setText(STAT_LABELS.total, lit ? '个祝福已点亮' : STAT_LABEL_DEFAULT.total);
   setText(STAT_LABELS.growth, lit ? '树已点亮' : STAT_LABEL_DEFAULT.growth);
 
   // 点亮后这两块整块收掉（数字块 / 发起人与见证那句），点亮前保持现状
@@ -720,27 +720,27 @@ function renderChrome({ animate = false, prevTotal = 0 } = {}) {
   }
   markLoading(false);
 
-  // 主按钮：点亮前挂愿望；点亮后只有一个动作——去看看所有人的愿望
-  let hangLabel = '挂一个愿望';
+  // 主按钮：点亮前挂祝福；点亮后只有一个动作——去看看所有人的祝福
+  let hangLabel = '挂一个祝福';
   let hangMark = '✦';
   let hangDisabled = false;
   if (lit) {
-    hangLabel = '看看所有人的愿望';
+    hangLabel = '看看所有人的祝福';
     hangMark = '';
   } else if (full) {
-    hangLabel = '树已经挂满 999 个愿望';
+    hangLabel = '树已经挂满 999 个祝福';
     hangMark = '';
     hangDisabled = true;
   } else if (S.lockedByServer) {
-    hangLabel = '愿望已经封存';
+    hangLabel = '祝福已经封存';
     hangMark = '';
     hangDisabled = true;
   } else if (mine >= MAX_WISHES) {
-    hangLabel = '已挂满 3 个愿望';
+    hangLabel = '已挂满 3 个祝福';
     hangMark = '';
     hangDisabled = true;
   } else if (mine > 0) {
-    hangLabel = '再挂一个愿望';
+    hangLabel = '再挂一个祝福';
     hangMark = '✦';
   }
   if (el.btnHang) {
@@ -759,27 +759,27 @@ function renderChrome({ animate = false, prevTotal = 0 } = {}) {
   if (!lit) {
     let note;
     if (S.lockedByServer) {
-      note = '所有的愿望都已经封存了。12 月 24 日 20:00，回来一起点亮。';
+      note = '所有的祝福都已经封存了。12 月 24 日 20:00，回来一起点亮。';
     } else if (mine > 0) {
-      note = `你已经挂上 ${mine} 个愿望（每人最多 ${MAX_WISHES} 个）。点亮之前，只有你自己看得到。`;
+      note = `你已经挂上 ${mine} 个祝福（每人最多 ${MAX_WISHES} 个）。点亮之前，只有你自己看得到。`;
     } else if (full) {
       note = '这棵树的 999 个挂位已经满了。平安夜 20:00，回来看看它亮。';
     } else {
-      note = '点亮之前，只有你自己看得到你的愿望';
+      note = '点亮之前，只有你自己看得到你的祝福';
     }
     setText(el.heroNote, note);
   }
 
   if (lit) {
     if (el.heroCountdown) el.heroCountdown.hidden = true;
-    setText(el.topbarPhase, `已点亮 · ${total} 个愿望`);
+    setText(el.topbarPhase, `已点亮 · ${total} 个祝福`);
   }
   document.title = siteDocumentTitle();
 }
 
 function setHeroTitle(lit) {
   if (!el.heroTitle) return;
-  const lines = lit ? ['愿望', '都亮了'] : ['把愿望', '挂上树'];
+  const lines = lit ? ['祝福', '都亮了'] : ['把祝福', '挂上树'];
   const spans = lines.map((text) => {
     const span = document.createElement('span');
     span.textContent = text;
@@ -942,7 +942,7 @@ async function runReveal({ initial }) {
   setText(el.revealTitle, '点亮');
   setText(
     el.revealSub,
-    initial ? '所有的愿望，一起亮了' : '树亮了。所有封存的愿望，在这一刻打开。'
+    initial ? '所有的祝福，一起亮了' : '树亮了。所有封存的祝福，在这一刻打开。'
   );
   if (el.revealWitness) {
     el.revealWitness.hidden = true;
@@ -1030,7 +1030,7 @@ async function runReveal({ initial }) {
   }
   renderChrome();
 
-  // 揭幕期间用户可能还开着别的弹层，先收掉再进愿望墙
+  // 揭幕期间用户可能还开着别的弹层，先收掉再进祝福墙
   ['composer', 'result', 'info', 'share-modal'].forEach((name) => {
     if (isOverlayOpen(name)) closeOverlay(name);
   });
@@ -1339,13 +1339,13 @@ function randomizeSelection() {
 }
 
 /* ------------------------------------------------------------------ *
- * 挂愿望
+ * 挂祝福
  * ------------------------------------------------------------------ */
 
 /**
  * 首屏主按钮：
- *   点亮前 → 挂愿望
- *   点亮后 → 直接看所有人的愿望（服务端已关闭挂愿望，不再提供第二个「再挂一个」）
+ *   点亮前 → 挂祝福
+ *   点亮后 → 直接看所有人的祝福（服务端已关闭挂祝福，不再提供第二个「再挂一个」）
  */
 function handlePrimaryAction() {
   if (isLit()) {
@@ -1363,7 +1363,7 @@ function openComposer() {
   if (isOverlayOpen('composer')) return;
 
   if (S.lockedByServer) {
-    toast('愿望已经封存了');
+    toast('祝福已经封存了');
     return;
   }
   if (S.limitReached || S.total >= MAX_SLOTS) {
@@ -1371,7 +1371,7 @@ function openComposer() {
     return;
   }
   if (S.mineCount >= MAX_WISHES) {
-    toast(`每人最多挂 ${MAX_WISHES} 个愿望，你已经挂满了`);
+    toast(`每人最多挂 ${MAX_WISHES} 个祝福，你已经挂满了`);
     return;
   }
 
@@ -1398,7 +1398,7 @@ function renderComposerQuota() {
     else panel.appendChild(node);
   }
   const left = Math.max(0, MAX_WISHES - S.mineCount);
-  node.textContent = left > 0 ? `你还可以挂 ${left} 个愿望` : `已经挂满 ${MAX_WISHES} 个愿望了`;
+  node.textContent = left > 0 ? `你还可以挂 ${left} 个祝福` : `已经挂满 ${MAX_WISHES} 个祝福了`;
 }
 
 function updateWishCount() {
@@ -1424,7 +1424,7 @@ function wishErrorMessage(err) {
   }
   if (code === 'LOCKED') {
     S.lockedByServer = true;
-    return '愿望已经封存。12 月 24 日 20:00，整棵树会一起亮。';
+    return '祝福已经封存。12 月 24 日 20:00，整棵树会一起亮。';
   }
   if (code === 'RATE_LIMITED') {
     return '挂得有点快，歇一会儿再试';
@@ -1453,12 +1453,12 @@ async function submitWish() {
   const name = (el.nameInput ? el.nameInput.value : '').trim();
 
   if (!wish) {
-    toast('先写一句愿望吧');
+    toast('先写一句祝福吧');
     if (el.wishInput) el.wishInput.focus();
     return;
   }
   if (codeLen(wish) > WISH_MAX) {
-    toast(`愿望最多 ${WISH_MAX} 个字`);
+    toast(`祝福最多 ${WISH_MAX} 个字`);
     return;
   }
   if (codeLen(name) > NAME_MAX) {
@@ -1466,11 +1466,11 @@ async function submitWish() {
     return;
   }
   if (S.lockedByServer) {
-    toast('愿望已经封存了');
+    toast('祝福已经封存了');
     return;
   }
   if (S.mineCount >= MAX_WISHES) {
-    toast(`每人最多挂 ${MAX_WISHES} 个愿望`);
+    toast(`每人最多挂 ${MAX_WISHES} 个祝福`);
     return;
   }
 
@@ -1533,7 +1533,7 @@ async function submitWish() {
 
     if (ornament) {
       if (Number(ornament.slot) > MAX_SLOTS - 1) {
-        toast('树上的挂位已经满了，这个愿望可能挂不上');
+        toast('树上的挂位已经满了，这个祝福可能挂不上');
       }
       if (S.scene) {
         try {
@@ -1580,13 +1580,13 @@ function showResult({ no, wish, name, shape, color, at }) {
   S.currentResult = { no, wish, name, shape, color, at };
   setText(el.resultNo, String(no));
   setText(el.resultWish, wish);
-  if (el.resultKicker) setText(el.resultKicker, isLit() ? '愿望已点亮' : '愿望已封存');
+  if (el.resultKicker) setText(el.resultKicker, isLit() ? '祝福已点亮' : '祝福已封存');
   setText(
     el.resultMeta,
     isLit() ? `已点亮 · ${lightLabel(false)}` : `${lightLabel(false)} · 一起点亮`
   );
   drawOrnament(el.resultOrnament, shape, color, { mode: isLit() ? 'lit' : 'dark' });
-  if (el.btnShareCard) setButtonLabel(el.btnShareCard, isLit() ? '生成我的愿望卡' : '生成我的封存卡');
+  if (el.btnShareCard) setButtonLabel(el.btnShareCard, isLit() ? '生成我的祝福卡' : '生成我的封存卡');
   openOverlay('result');
 }
 
@@ -1621,7 +1621,7 @@ async function openShareCard() {
   } finally {
     setBusy(el.btnShareCard, false);
     if (el.btnShareCard) {
-      setButtonLabel(el.btnShareCard, isLit() ? '生成我的愿望卡' : '生成我的封存卡');
+      setButtonLabel(el.btnShareCard, isLit() ? '生成我的祝福卡' : '生成我的封存卡');
     }
   }
 }
@@ -1645,7 +1645,7 @@ function loadImage(img, src) {
 }
 
 /* ------------------------------------------------------------------ *
- * 愿望墙
+ * 祝福墙
  * ------------------------------------------------------------------ */
 
 function openWall() {
@@ -1699,9 +1699,9 @@ function updateWallHead() {
   const total = S.total;
   const mine = S.mineCount;
 
-  setText(el.wallCount, lit ? `${total} 个愿望 · 全部打开` : `${total} 个愿望`);
-  setText(el.wallKicker, lit ? `${lightLabel(true)} · 已点亮` : '封存中的愿望');
-  setText(el.wallTitle, lit ? '所有的愿望都亮了' : '愿望都在这里');
+  setText(el.wallCount, lit ? `${total} 个祝福 · 全部打开` : `${total} 个祝福`);
+  setText(el.wallKicker, lit ? `${lightLabel(true)} · 已点亮` : '封存中的祝福');
+  setText(el.wallTitle, lit ? '所有的祝福都亮了' : '祝福都在这里');
   if (lit) {
     // 日期在 kicker、总数在右上角，这里只留见证这一句（没有就隐藏）
     let witness = '';
@@ -1715,12 +1715,12 @@ function updateWallHead() {
     setText(
       el.wallSub,
       mine > 0
-        ? '你的愿望在最前面，只有你自己能看到它写了什么。12 月 24 日 20:00，全部打开。'
-        : '点亮之前，每个人的愿望都封在自己那一格里。12 月 24 日 20:00，全部打开。'
+        ? '你的祝福在最前面，只有你自己能看到它写了什么。12 月 24 日 20:00，全部打开。'
+        : '点亮之前，每个人的祝福都封在自己那一格里。12 月 24 日 20:00，全部打开。'
     );
     setText(
       el.wallFoot,
-      total > 0 ? '点亮之后，这里会写满名字和愿望。' : '点亮之后，这里会写满名字和愿望。'
+      total > 0 ? '点亮之后，这里会写满名字和祝福。' : '点亮之后，这里会写满名字和祝福。'
     );
   }
 }
@@ -1799,7 +1799,7 @@ function createWishCard(item, index) {
   if (kind === 'locked') {
     const text = document.createElement('p');
     text.className = 'wish-text';
-    text.textContent = '??? 的愿望';
+    text.textContent = '??? 的祝福';
     card.appendChild(text);
 
     const lock = document.createElement('div');
@@ -1826,7 +1826,7 @@ function createWishCard(item, index) {
   if (kind === 'mine') {
     const badge = document.createElement('span');
     badge.className = 'wish-badge';
-    badge.textContent = lit ? '我的' : '我的愿望 · 仅自己可见';
+    badge.textContent = lit ? '我的' : '我的祝福 · 仅自己可见';
     card.appendChild(badge);
   }
 
@@ -1839,7 +1839,7 @@ function createWishCard(item, index) {
     card.classList.add('is-clickable');
     card.setAttribute('role', 'button');
     card.tabIndex = 0;
-    card.setAttribute('aria-label', '在树上看看这个愿望的位置');
+    card.setAttribute('aria-label', '在树上看看这个祝福的位置');
     const activate = () => {
       try {
         if (S.scene) S.scene.flashOrnament(String(orn.id || ''));
@@ -1943,7 +1943,7 @@ function renderWallEmpty() {
   const box = document.createElement('div');
   box.className = 'wall-empty';
   const title = document.createElement('b');
-  title.textContent = isLit() ? '树上还没有愿望' : '还没有人挂上愿望';
+  title.textContent = isLit() ? '树上还没有祝福' : '还没有人挂上祝福';
   box.appendChild(title);
   box.appendChild(document.createElement('br'));
   box.appendChild(
@@ -1956,7 +1956,7 @@ function renderWallEmpty() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'btn btn-primary btn-sm';
-    btn.textContent = '挂一个愿望';
+    btn.textContent = '挂一个祝福';
     btn.style.marginTop = '16px';
     btn.addEventListener('click', () => {
       closeOverlay('wall');
@@ -1972,7 +1972,7 @@ function renderWallError() {
   const box = document.createElement('div');
   box.className = 'wall-empty is-error';
   const title = document.createElement('b');
-  title.textContent = '愿望墙没加载出来';
+  title.textContent = '祝福墙没加载出来';
   box.appendChild(title);
   box.appendChild(document.createElement('br'));
   box.appendChild(document.createTextNode('网络可能抖了一下，点下面重试。'));

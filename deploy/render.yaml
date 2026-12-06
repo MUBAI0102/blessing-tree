@@ -32,7 +32,7 @@ services:
       - key: ADMIN_KEY
         sync: false
       - key: SITE_TITLE
-        value: 平安夜 · 愿望树
+        value: 平安夜 · 祝福树
       - key: HOST_NAME
         value: ""
       - key: LIGHT_AT

@@ -720,15 +720,18 @@ test('管理接口：全量 JSON / HTML 转义 / 删除（含表单 POST）', as
     expectError(await api(srv.base, '/api/admin/wishes'), 401, 'UNAUTHORIZED', '配置了 ADMIN_KEY 但请求不带密钥');
     expectError(await api(srv.base, '/api/admin/wishes?key=wrong'), 401, 'UNAUTHORIZED', '错误管理密钥');
 
-    // HTML：所有用户文字必须转义
+    // HTML：所有用户文字必须转义；服务端文案统一用「祝福」
     const page = await api(srv.base, `/admin?${keyQuery}`);
     assert.equal(page.status, 200, page.text.slice(0, 200));
     assert.match(page.headers.get('content-type') || '', /text\/html/);
+    assert.ok(page.text.includes('<th>祝福</th>'), '管理页表头应为「祝福」');
+    assert.ok(!page.text.includes('<th>愿望</th>'), '管理页不应再出现「愿望」表头');
+    assert.ok(page.text.includes('条祝福'), '管理页计数文案应为「条祝福」');
     assert.ok(page.text.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), 'HTML 里的 wish 必须转义');
     assert.ok(!page.text.includes('<script>alert(1)</script>'), 'HTML 里出现了未转义的 <script>！');
     assert.ok(!page.text.includes(xssName), 'HTML 里出现了未转义的署名！');
     assert.ok(page.text.includes('&quot;&gt;&lt;i&gt;'), '署名里的引号也要转义');
-    assert.ok(page.text.includes('平安夜 · 愿望树'), '管理页应显示站点标题');
+    assert.ok(page.text.includes('平安夜 · 祝福树'), '管理页应显示站点标题');
 
     const wrongPage = await api(srv.base, '/admin?key=wrong');
     assert.equal(wrongPage.status, 401, `错误密钥访问 /admin 应 401，实际 ${wrongPage.status}`);
@@ -1047,7 +1050,7 @@ test('API 契约：site.title / site.hostName 默认值稳定且永不为 null',
   try {
     const state = await api(srv.base, '/api/state');
     assert.deepEqual(Object.keys(state.json.site).sort(), ['hostName', 'lightAt', 'startAt', 'title']);
-    assert.equal(state.json.site.title, '平安夜 · 愿望树');
+    assert.equal(state.json.site.title, '平安夜 · 祝福树');
     assert.equal(state.json.site.hostName, '');
     assert.equal(typeof state.json.site.title, 'string');
     assert.equal(typeof state.json.site.hostName, 'string');
@@ -1063,7 +1066,7 @@ test('API 契约：site.title / site.hostName 默认值稳定且永不为 null',
   const blank = await startServer({ SITE_TITLE: '   ', HOST_NAME: '   ' });
   try {
     const state = await api(blank.base, '/api/state');
-    assert.equal(state.json.site.title, '平安夜 · 愿望树');
+    assert.equal(state.json.site.title, '平安夜 · 祝福树');
     assert.equal(state.json.site.hostName, '');
   } finally {
     await blank.stop();
@@ -1089,7 +1092,7 @@ test('站点署名：管理页设置名字→state 即时生效→重启仍在�
     // 默认：名字为空串、标题是默认标题
     const before = await api(srv.base, '/api/state');
     assert.equal(before.json.site.hostName, '');
-    assert.equal(before.json.site.title, '平安夜 · 愿望树');
+    assert.equal(before.json.site.title, '平安夜 · 祝福树');
 
     // JSON 设置名字（自动 trim），标题变「名字的圣诞树」
     const set = await api(srv.base, siteUrl, { method: 'POST', body: { hostName: '  小粉  ' } });
@@ -1130,7 +1133,7 @@ test('站点署名：管理页设置名字→state 即时生效→重启仍在�
     // 清除名字：hostName 变空串，标题回默认；再设置一次用于重启验证
     const cleared = await api(srv.base, siteUrl, { method: 'POST', body: { hostName: '' } });
     assert.equal(cleared.json.site.hostName, '');
-    assert.equal(cleared.json.site.title, '平安夜 · 愿望树');
+    assert.equal(cleared.json.site.title, '平安夜 · 祝福树');
     const again = await api(srv.base, siteUrl, { method: 'POST', body: { hostName: '小松·<&>' } });
     assert.equal(again.status, 200, again.text);
 
@@ -1138,6 +1141,8 @@ test('站点署名：管理页设置名字→state 即时生效→重启仍在�
     const page = await api(srv.base, `/admin?key=${encodeURIComponent(adminKey)}`);
     assert.equal(page.status, 200);
     assert.ok(page.text.includes('这棵树是谁的'), '管理页应有名字表单');
+    assert.ok(page.text.includes('还没有祝福'), '空态文案应为「还没有祝福」');
+    assert.ok(!page.text.includes('还没有愿望'), '空态不应再出现「愿望」');
     assert.match(page.text, /<form method="post" action="\/api\/admin\/site\?key=site-key"/);
     assert.ok(!page.text.includes('<script'), '管理页不允许内联脚本');
     assert.ok(!page.text.includes('小松·<&>'), '页面里的用户文字必须转义');
@@ -1175,7 +1180,7 @@ test('站点署名：管理页设置名字→state 即时生效→重启仍在�
     restarted = await startServer({ DATA_DIR: srv.dataDir, ADMIN_KEY: adminKey });
     const blank = await api(restarted.base, '/api/state');
     assert.equal(blank.json.site.hostName, '');
-    assert.equal(blank.json.site.title, '平安夜 · 愿望树');
+    assert.equal(blank.json.site.title, '平安夜 · 祝福树');
   } finally {
     await srv.stop();
     if (restarted) await restarted.stop();

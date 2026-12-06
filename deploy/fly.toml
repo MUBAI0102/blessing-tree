@@ -8,7 +8,7 @@
 #   fly launch --no-deploy                  # 识别 Dockerfile，创建 app（app 名要改唯一）
 #   fly volumes create tree_data -r sin -s 1
 #   fly secrets set SECRET="$(openssl rand -hex 32)" ADMIN_KEY="换成长密钥" \
-#                   SITE_TITLE="平安夜 · 愿望树" HOST_NAME="你的名字"
+#                   SITE_TITLE="平安夜 · 祝福树" HOST_NAME="你的名字"
 #   fly deploy
 #   fly open /api/health                    # 应返回 {"ok":true,...}
 #
@@ -29,7 +29,7 @@ primary_region = "sin" # 新加坡；东京用 "nrt"，延迟再低一点但流�
   PUBLIC_DIR = "/app/public"
   NODE_ENV = "production"
   # 以下按需覆盖（也可以 fly secrets set）：
-  # SITE_TITLE = "平安夜 · 愿望树"
+  # SITE_TITLE = "平安夜 · 祝福树"
   # HOST_NAME = "小粉"
   # LIGHT_AT = "2026-12-24T20:00:00+08:00"
   # ALLOW_AFTER_LIGHT = "0"

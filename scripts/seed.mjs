@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// 演示数据种子（契约 §9）：通过 HTTP API 造愿望，供视觉 QA / 截图使用。
+// 演示数据种子（契约 §9）：通过 HTTP API 造祝福，供视觉 QA / 截图使用。
 // 用法：node scripts/seed.mjs --base http://127.0.0.1:8787 --count 40
 // 说明：
 // - 只走公开 API（/api/session + /api/wish），不直接改数据文件，不碰 production 逻辑；
-// - 每个 cid 最多 3 个愿望；脚本自动轮换 cid；
+// - 每个 cid 最多 3 个祝福；脚本自动轮换 cid；
 // - 每个「伪 IP」最多 18 次写入（默认限流 20 次/小时），足够绕过本机限流而不改服务端配置；
 // - 提醒：数据会写进目标服务真实的数据文件，请对开发/QA 服务使用（建议单独 DATA_FILE）。
 import { parseArgs } from 'node:util';
@@ -79,7 +79,7 @@ function codePointLength(text) {
 function assertPool() {
   for (const wish of WISH_POOL) {
     const length = codePointLength(wish);
-    if (length < 1 || length > 60) throw new Error(`愿望池有一条超长（${length} 码点）：${wish}`);
+    if (length < 1 || length > 60) throw new Error(`祝福池有一条超长（${length} 码点）：${wish}`);
   }
   for (const name of NAME_POOL) {
     const length = codePointLength(name);
@@ -104,7 +104,7 @@ function createRandom(seed) {
   };
 }
 
-/** 洗牌抽牌，尽量不重复用同一句愿望 */
+/** 洗牌抽牌，尽量不重复用同一句祝福 */
 function createDeck(items, random) {
   let deck = [];
   return () => {
@@ -124,7 +124,7 @@ function usage() {
 
 选项：
   --base     服务地址，默认 http://127.0.0.1:8787
-  --count    要造的愿望数量，1..999（默认 40）
+  --count    要造的祝福数量，1..999（默认 40）
   --seed     随机种子，固定后可复现（可选）
   --dry-run  只检查服务与容量，不真的写入
   --quiet    少打印进度
@@ -208,16 +208,16 @@ async function main() {
   const phase = health.json.phase;
   const before = Number(health.json.total) || 0;
   if (before + count > 999) {
-    fail(`容量不足：站点已有 ${before} 个愿望，再加 ${count} 个会超过 999 槽位上限`);
+    fail(`容量不足：站点已有 ${before} 条祝福，再加 ${count} 条会超过 999 槽位上限`);
   }
   if (phase === 'lit') {
-    console.warn('⚠ 站点已点亮（phase=lit）：默认会拒绝新愿望，除非服务端设置了 ALLOW_AFTER_LIGHT=1。');
+    console.warn('⚠ 站点已点亮（phase=lit）：默认会拒绝新祝福，除非服务端设置了 ALLOW_AFTER_LIGHT=1。');
   }
   if (!quiet) {
     console.log(`目标 ${base}  phase=${phase}  existing=${before}  plan=+${count}`);
   }
   if (values['dry-run']) {
-    console.log(`✓ dry-run：容量足够，可写入 ${count} 个愿望（未实际写入）`);
+    console.log(`✓ dry-run：容量足够，可写入 ${count} 条祝福（未实际写入）`);
     return;
   }
 
@@ -295,7 +295,7 @@ async function main() {
     })
     .join('，');
 
-  console.log(`✓ 已写入 ${created} 个愿望，站点总数 ${total}；本次会话可见 mine=${mineSeen}`);
+  console.log(`✓ 已写入 ${created} 条祝福，站点总数 ${total}；本次会话可见 mine=${mineSeen}`);
   console.log(`  挂饰分布：${distribution}`);
   console.log('  提示：演示数据写在目标服务的数据文件里，正式数据请换一个 DATA_FILE 再跑。');
   console.log('  点亮前看不到文字属正常（产品硬规则）；管理员可看：/api/admin/wishes?key=<ADMIN_KEY>');
