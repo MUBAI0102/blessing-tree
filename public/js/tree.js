@@ -581,6 +581,15 @@ const ORNAMENT_FRAGMENT = /* glsl */ `
 
 const MAX_ORNAMENTS = 999;
 
+/** 四套场景背景（galaxy 默认；lakeside 作为 lake 的别名兼容） */
+export const BACKGROUNDS = ['galaxy', 'fireplace', 'forest', 'lake'];
+
+function normalizeBackground(id) {
+  let key = String(id == null ? '' : id).toLowerCase();
+  if (key === 'lakeside' || key === 'moon') key = 'lake';
+  return BACKGROUNDS.includes(key) ? key : 'galaxy';
+}
+
 export class TreeScene {
   /**
    * @param {HTMLCanvasElement} canvas
@@ -588,6 +597,7 @@ export class TreeScene {
    *   mode?: 'dark'|'lit',
    *   growth?: number,
    *   seed?: string,
+   *   background?: 'galaxy'|'fireplace'|'forest'|'lake',
    *   onOrnamentClick?: (id: string) => void,
    *   reducedMotion?: boolean
    * }} opts
@@ -604,6 +614,7 @@ export class TreeScene {
 
     this.variant = makeVariant(opts.seed || '20261224');
     this.theme = this.variant.theme;
+    this._background = normalizeBackground(opts.background);
     this.reveal = null;
     this._destroyed = false;
     this._running = false;
@@ -652,6 +663,7 @@ export class TreeScene {
       distance: this.compact ? 5.6 : 4.42,
       portraitHorizon: 0.54,
       revealDuration: 9,
+      background: this._background,
       maxDpr: 1,
     });
     this.world = world;
@@ -754,6 +766,24 @@ export class TreeScene {
 
   setGrowth(g) {
     this.growth = clamp(g);
+  }
+
+  /** 当前背景（只读）：galaxy / fireplace / forest / lake */
+  get background() {
+    return this._background;
+  }
+
+  /**
+   * 切换背景，场景层会在 ~1s 内淡入淡出。
+   * @param {'galaxy'|'fireplace'|'forest'|'lake'} id
+   * @returns {string} 归一化后的背景 id
+   */
+  setBackground(id) {
+    const next = normalizeBackground(id);
+    this._background = next;
+    if (this.world) this.world.setBackground(next);
+    this._renderOnce(performance.now());
+    return next;
   }
 
   /** 挂饰列表（id/slot/shape/color），slot 决定确定性位置 */

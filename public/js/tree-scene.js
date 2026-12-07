@@ -6,7 +6,8 @@
  * 烟花、倒影、相机与点亮时间线均来自该参考站，已按本产品的接口与布局做了裁剪与改写；
  * 礼物表单、音频、letter/finale、录制/二维码等与视觉无关的部分全部移除。
  *
- * 与参考站不同的部分：
+ * 与参考站不同的部分（background 场景切换）：
+ *  - galaxy/fireplace/forest/lake 四套背景，由 tree.js 的 opts.background / setBackground() 切换；
  *  - 由 createTreeWorld() 创建一套独立世界（可随树切换重建），renderer 按 canvas 复用；
  *  - 暗态：同一棵粒子树压到极低亮度形成暗树轮廓，挂饰层由 tree.js 挂到 ornamentGroup；
  *  - 点亮时间线用我们的 9s / 3s 时长重新标定；
@@ -291,6 +292,18 @@ const backdropMaterial = new THREE.ShaderMaterial({
     uAuroraC: { value: new THREE.Color(OPTIONS.theme.auroraC) },
     uSkyTint: { value: new THREE.Color(OPTIONS.theme.skyTint || '#ffffff') },
     uTreeGlowCol: { value: new THREE.Color(OPTIONS.theme.glow) },
+    /* 背景切换：极光 / 远山 / 湖面 / 暖光 / 月亮 / 星星 / 火光 的权重 */
+    uAuroraAmt: { value: 1 },
+    uRidgeAmt: { value: 1 },
+    uWaterAmt: { value: 1 },
+    uWarmAmt: { value: 0 },
+    uMoonAmt: { value: 0 },
+    uStarAmt: { value: 1 },
+    uFireAmt: { value: 0 },
+    uTint: { value: new THREE.Color(1, 1, 1) },
+    uGroundCol: { value: new THREE.Color(0.01, 0.024, 0.046) },
+    uMoonPos: { value: new THREE.Vector2(0.22, 0.72) },
+    uMoonCol: { value: new THREE.Color(0.86, 0.94, 1.12) },
   },
   vertexShader: /* glsl */`
     varying vec2 vUv;
@@ -319,6 +332,17 @@ const backdropMaterial = new THREE.ShaderMaterial({
     uniform vec3 uAuroraC;
     uniform vec3 uSkyTint;
     uniform vec3 uTreeGlowCol;
+    uniform float uAuroraAmt;
+    uniform float uRidgeAmt;
+    uniform float uWaterAmt;
+    uniform float uWarmAmt;
+    uniform float uMoonAmt;
+    uniform float uStarAmt;
+    uniform float uFireAmt;
+    uniform vec3  uTint;
+    uniform vec3  uGroundCol;
+    uniform vec2  uMoonPos;
+    uniform vec3  uMoonCol;
 
     float hash21(vec2 p){
       p = fract(p * vec2(123.34, 456.21));
@@ -374,7 +398,7 @@ const backdropMaterial = new THREE.ShaderMaterial({
       c += curtain(y - l2, 0.0030, 0.012, teal, violet) * envL * 0.28;
       c += curtain(y - r1, 0.0018, 0.036, green, violet) * envR * 0.70;
       c += curtain(y - r2, 0.0040, 0.016, violet, violet) * envR * 0.46;
-      return c * rays;
+      return c * rays * uAuroraAmt;
     }
 
     float peaks(float x, float seed, float freq){
@@ -416,7 +440,22 @@ const backdropMaterial = new THREE.ShaderMaterial({
       c += uTreeGlowCol * baseGlow * 0.20 * uTreeGlow;
 
       c += vec3(0.10, 0.18, 0.32) * exp(-abs(p.y - uHorizon) * 320.0) * 0.42;
+
+      float mrx = (p.x - uMoonPos.x) * uAspect;
+      c += uMoonCol * exp(-mrx * mrx * 26.0) * exp(-wy * 1.6) * 0.14 * uMoonAmt;
+
+      /* 壁炉/森林没有湖，把水面替换成对应的地面颜色 */
+      vec3 groundC = uGroundCol * (0.42 + 0.58 * smoothstep(0.0, 1.0, wy));
+      groundC += uGroundCol * 0.30 * smoothstep(uHorizon - 0.10, uHorizon, p.y);
+      c = mix(groundC, c, uWaterAmt);
       return c;
+    }
+
+    vec3 moonHalo(vec2 p){
+      vec2 d = (p - uMoonPos) * vec2(uAspect, 1.0);
+      float r = length(d);
+      float halo = exp(-r * 14.0) * 0.34 + exp(-r * 5.0) * 0.03;
+      return uMoonCol * halo;
     }
 
     /* sky, stars, aurora and the two ridges */
@@ -426,23 +465,31 @@ const backdropMaterial = new THREE.ShaderMaterial({
       vec3 c = mix(vec3(0.0048, 0.0110, 0.0250) * uSkyTint, vec3(0.0007, 0.0015, 0.0042) * uSkyTint, pow(sy, 0.5));
       c += vec3(0.010, 0.022, 0.048) * exp(-max(0.0, p.y - uHorizon) * 22.0);
 
-      c += vec3(0.62, 0.76, 1.0) * starField(p + vec2(uPan, -uLift)) * smoothstep(uHorizon + 0.01, uHorizon + 0.14, p.y) * 0.85;
-      c += aurora(p);
+      /* 壁炉：暖色暗墙 + 靠近地面的暖光 */
+      if (uWarmAmt > 0.001) {
+        vec3 warmC = mix(vec3(0.060, 0.028, 0.016), vec3(0.012, 0.006, 0.004), pow(sy, 0.55));
+        warmC += vec3(0.052, 0.022, 0.009) * exp(-max(0.0, p.y - uHorizon) * 7.0);
+        c = mix(c, warmC, uWarmAmt);
+      }
 
-      if (p.y < uHorizon + 0.145) {      // no peak reaches higher than this
+      c += vec3(0.62, 0.76, 1.0) * starField(p + vec2(uPan, -uLift)) * smoothstep(uHorizon + 0.01, uHorizon + 0.14, p.y) * 0.85 * uStarAmt;
+      if (uAuroraAmt > 0.001) c += aurora(p);
+      if (uMoonAmt > 0.001) c += moonHalo(p) * uMoonAmt * smoothstep(uHorizon - 0.02, uHorizon + 0.06, p.y);
+
+      if (p.y < uHorizon + 0.145 && uRidgeAmt > 0.001) {      // no peak reaches higher than this
         float mx = (p.x - 0.5 + uPan) * uWide + 0.5;
         float env = 0.34 + 0.66 * smoothstep(0.08, 0.34, abs(p.x - 0.53));
         float farTop  = uHorizon + 0.006 + 0.135 * pow(peaks(mx, 5.0, 6.0), 2.0) * env;
         float nearTop = uHorizon + 0.004 + 0.062 * pow(peaks(mx, 11.0, 8.0), 2.2) * env;
 
-        float farFill = 1.0 - smoothstep(farTop - 0.0012, farTop + 0.0012, p.y);
+        float farFill = (1.0 - smoothstep(farTop - 0.0012, farTop + 0.0012, p.y)) * uRidgeAmt;
         float lit = smoothstep(-0.10, 0.10, peaks(mx + 0.012, 5.0, 6.0) - peaks(mx - 0.012, 5.0, 6.0));
         float grain = vnoise(vec2((p.x + uPan) * 150.0 + p.y * 90.0, (p.y - uLift) * 120.0));
         float snowCap = smoothstep(0.050, 0.004, farTop - p.y + 0.022 * grain);
         vec3 snowCol = mix(vec3(0.032, 0.058, 0.115), vec3(0.125, 0.200, 0.340), lit);
         c = mix(c, mix(vec3(0.012, 0.022, 0.042), snowCol, snowCap), farFill);
 
-        float nearFill = 1.0 - smoothstep(nearTop - 0.0012, nearTop + 0.0012, p.y);
+        float nearFill = (1.0 - smoothstep(nearTop - 0.0012, nearTop + 0.0012, p.y)) * uRidgeAmt;
         float lit2 = smoothstep(-0.10, 0.10, peaks(mx + 0.010, 11.0, 8.0) - peaks(mx - 0.010, 11.0, 8.0));
         float cap2 = smoothstep(0.022, 0.002, nearTop - p.y + 0.012 * grain);
         c = mix(c, mix(vec3(0.004, 0.009, 0.018), mix(vec3(0.012, 0.024, 0.048), vec3(0.045, 0.078, 0.140), lit2), cap2), nearFill);
@@ -450,15 +497,32 @@ const backdropMaterial = new THREE.ShaderMaterial({
       return c;
     }
 
+    vec3 groundOnly(vec2 q){
+      float wy = clamp((uHorizon - q.y) / max(0.0001, uHorizon), 0.0, 1.0);
+      return uGroundCol * (0.42 + 0.58 * smoothstep(0.0, 1.0, wy));
+    }
+
     void main(){
       vec2 p = vUv;
       vec3 c;
+      bool hasWater = uWaterAmt > 0.001;
       if (p.y < uHorizon - 0.002) {
-        c = water(p);                    // nothing of the sky shows through down here
+        c = hasWater ? water(p) : groundOnly(p);
       } else {
         c = above(p);
-        if (p.y < uHorizon) c = mix(c, water(p), 1.0 - smoothstep(uHorizon - 0.002, uHorizon, p.y));
+        if (p.y < uHorizon) {
+          vec3 low = hasWater ? water(p) : groundOnly(p);
+          c = mix(c, low, 1.0 - smoothstep(uHorizon - 0.002, uHorizon, p.y));
+        }
       }
+
+      /* 壁炉底部火光 */
+      if (uFireAmt > 0.001) {
+        float bxF = (p.x - uTreeBase.x);
+        float fire = exp(-(bxF * bxF * 26.0 + pow((p.y - uTreeBase.y) / 0.24, 2.0)));
+        c += vec3(0.145, 0.060, 0.020) * fire * uFireAmt;
+      }
+      c *= uTint;
 
       vec2 v = (p - 0.5) * vec2(uAspect, 1.0);
       float vig = smoothstep(1.18, 0.20, length(v));
@@ -475,6 +539,7 @@ const backdropMaterial = new THREE.ShaderMaterial({
 /* The backdrop is by far the costliest shader, and it only drifts slowly once the camera
    is still. So it is drawn into a texture: all of it whenever the view changes, otherwise
    one third per frame. Putting that texture on screen, with the film grain, costs little. */
+const BAKE_SCALE = 1;
 const bake = {
   target: new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }),
   scene: new THREE.Scene(),
@@ -1862,7 +1927,7 @@ function updateSnow(t) {
     const place = places[copy];
     points.visible = place.opacity > 0.003;
     if (!points.visible) return;
-    points.material.uniforms.uOpacity.value = place.opacity;
+    points.material.uniforms.uOpacity.value = place.opacity * bgSnowNow;
     const out = points.geometry.attributes.position.array;
     for (let i = 0; i < SNOW_COUNT; i++) {
       const d = snowDrop(i, t);
@@ -1991,18 +2056,25 @@ function applyCamera(t) {
 function bakeBackdrop() {
   const { target } = bake;
   const w = composer.readBuffer.width, h = composer.readBuffer.height;
-  if (target.width !== w || target.height !== h) { target.setSize(w, h); bake.key = ''; }
+  const bw = Math.max(2, Math.round(w * BAKE_SCALE));
+  const bh = Math.max(2, Math.round(h * BAKE_SCALE));
+  if (target.width !== bw || target.height !== bh) { target.setSize(bw, bh); bake.key = ''; }
   const u = backdropMaterial.uniforms;
-  const key = [u.uHorizon, u.uPan, u.uLift, u.uHigh, u.uSkySpan, u.uTreeGlow, u.uAspect, u.uWide, u.uGlowX]
-    .map((x) => x.value).concat(u.uTreeBase.value.x, u.uTreeBase.value.y, w, h).join();
+  const key = [u.uHorizon, u.uPan, u.uLift, u.uHigh, u.uSkySpan, u.uTreeGlow, u.uAspect, u.uWide, u.uGlowX,
+    u.uAuroraAmt, u.uRidgeAmt, u.uWaterAmt, u.uWarmAmt, u.uMoonAmt, u.uStarAmt, u.uFireAmt,
+    u.uTint.value.r, u.uTint.value.g, u.uTint.value.b,
+    u.uGroundCol.value.r, u.uGroundCol.value.g, u.uGroundCol.value.b,
+    u.uMoonPos.value.x, u.uMoonPos.value.y,
+    u.uMoonCol.value.r, u.uMoonCol.value.g, u.uMoonCol.value.b]
+    .map((x) => x.value).concat(u.uTreeBase.value.x, u.uTreeBase.value.y, w, h, bw, bh).join();
   /* outside the live loop (stills, export) every frame is drawn whole, so it can be reproduced */
   const whole = pointerDt <= 0 || key !== bake.key;
   bake.key = key;
   target.scissorTest = !whole;
   if (!whole) {
     bake.strip = (bake.strip + 1) % 3;
-    const low = Math.floor((h * bake.strip) / 3);
-    target.scissor.set(0, low, w, Math.floor((h * (bake.strip + 1)) / 3) - low);
+    const low = Math.floor((bh * bake.strip) / 3);
+    target.scissor.set(0, low, bw, Math.floor((bh * (bake.strip + 1)) / 3) - low);
   }
   renderer.setRenderTarget(target);
   renderer.render(bake.scene, camera);
@@ -2178,12 +2250,314 @@ function applyTheme(theme) {
   }
 }
 
+/* =====================================================================
+   BACKGROUNDS — galaxy / fireplace / forest / lake
+   The backdrop shader is steered by a few amount uniforms; the pieces that
+   cannot live in a shader (pine silhouettes, moon, fireflies, embers, the
+   hearth glow) are ordinary objects that fade with those amounts.
+   ===================================================================== */
+const BG_PRESETS = {
+  galaxy: { aurora: 1, ridge: 1, water: 1, warm: 0, moon: 0, star: 1, pines: 0, flies: 0, ember: 0, hearth: 0, dust: 1, snow: 1, flake: 1, tint: [1, 1, 1], ground: [0.010, 0.024, 0.046], moonCol: [0.86, 0.94, 1.12] },
+  fireplace: { aurora: 0, ridge: 0, water: 0, warm: 1, moon: 0, star: 0.04, pines: 0, flies: 0, ember: 1, hearth: 1, dust: 0.24, snow: 0.12, flake: 0.05, tint: [1.05, 0.94, 0.85], ground: [0.024, 0.012, 0.007], moonCol: [1.0, 0.72, 0.42] },
+  forest: { aurora: 0.10, ridge: 0.10, water: 0, warm: 0.05, moon: 0.72, star: 0.55, pines: 1, flies: 1, ember: 0, hearth: 0, dust: 0.55, snow: 0.5, flake: 0.34, tint: [0.90, 1.04, 0.97], ground: [0.008, 0.018, 0.012], moonCol: [0.55, 1.02, 0.68] },
+  lake: { aurora: 0, ridge: 1, water: 1, warm: 0, moon: 1, star: 1, pines: 0, flies: 0, ember: 0, hearth: 0, dust: 0.8, snow: 1, flake: 0.9, tint: [0.70, 0.82, 1.06], ground: [0.008, 0.020, 0.042], moonCol: [0.86, 0.94, 1.12] },
+};
+const BG_KEYS = ['aurora', 'ridge', 'water', 'warm', 'moon', 'star', 'pines', 'flies', 'ember', 'hearth', 'dust', 'snow', 'flake'];
+const BG_COLORS = ['tint', 'ground', 'moonCol'];
+const BG = {
+  target: (() => {
+    let id = String((OPTIONS.background || 'galaxy')).toLowerCase();
+    if (id === 'lakeside' || id === 'lake' || id === 'moon') return 'lake';
+    return BG_PRESETS[id] ? id : 'galaxy';
+  })(),
+  cur: null,
+  lastT: 0,
+};
+BG.cur = JSON.parse(JSON.stringify(BG_PRESETS.galaxy));
+const bgRnd = mulberry32((CONFIG.seed ^ 0x5bd1e995) >>> 0);
+let bgSnowNow = 1;
+let bgDustNow = 1;
+let bgFlakeNow = 1;
+let bgWaterNow = 1;
+const bgMoonVec = new THREE.Vector3();
+
+function bgRadialTexture(inner, mid, outer) {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 128;
+  const c = cv.getContext('2d');
+  const g = c.createRadialGradient(64, 64, 1, 64, 64, 64);
+  g.addColorStop(0, inner);
+  g.addColorStop(0.22, mid);
+  g.addColorStop(0.55, outer);
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  c.fillStyle = g;
+  c.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function bgPineTexture() {
+  const cv = document.createElement('canvas');
+  cv.width = 128;
+  cv.height = 256;
+  const c = cv.getContext('2d');
+  c.clearRect(0, 0, 128, 256);
+  c.fillStyle = 'rgba(3,9,7,1)';
+  c.fillRect(58, 206, 12, 50);
+  const layers = 6;
+  for (let i = 0; i < layers; i++) {
+    const t = i / (layers - 1);
+    const y = 22 + t * 182;
+    const half = 16 + t * 42;
+    const droop = 14 + t * 10;
+    c.beginPath();
+    c.moveTo(64, y - 30);
+    c.quadraticCurveTo(64 + half * 1.18, y + droop * 0.45, 64 + half, y + droop);
+    c.quadraticCurveTo(64 + half * 0.45, y + droop * 0.62, 64, y + droop * 0.80);
+    c.quadraticCurveTo(64 - half * 0.45, y + droop * 0.62, 64 - half, y + droop);
+    c.quadraticCurveTo(64 - half * 1.18, y + droop * 0.45, 64, y - 30);
+    c.closePath();
+    c.fill();
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const bgPineTex = bgPineTexture();
+const bgPineMat = new THREE.MeshBasicMaterial({ map: bgPineTex, transparent: true, opacity: 0, depthWrite: false });
+const bgPineMat2 = bgPineMat.clone();
+const bgPineGroup = new THREE.Group();
+bgPineGroup.visible = false;
+scene.add(bgPineGroup);
+for (let i = 0; i < 9; i++) {
+  const h = 1.9 + bgRnd() * 2.1;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(h * 0.5, h), bgPineMat);
+  m.position.set((i - 4) * 0.74 + (bgRnd() - 0.5) * 0.5, h / 2 - 0.05, -3.4 - bgRnd() * 3.2);
+  m.renderOrder = -70;
+  bgPineGroup.add(m);
+}
+for (let i = 0; i < 6; i++) {
+  const h = 2.5 + bgRnd() * 2.3;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(h * 0.52, h), bgPineMat2);
+  m.position.set((i - 2.5) * 1.02 + (bgRnd() - 0.5) * 0.6, h / 2 - 0.06, -2.1 - bgRnd() * 1.6);
+  m.renderOrder = -68;
+  bgPineGroup.add(m);
+}
+
+const bgMoonMat = new THREE.MeshBasicMaterial({
+  map: bgRadialTexture('rgba(244,248,255,0.92)', 'rgba(214,232,255,0.72)', 'rgba(170,200,240,0.22)'),
+  transparent: true,
+  opacity: 0,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+  color: new THREE.Color(0.86, 0.94, 1.12),
+});
+const bgMoon = new THREE.Mesh(new THREE.PlaneGeometry(0.74, 0.74), bgMoonMat);
+bgMoon.position.set(-2.2, 3.0, -7.6);
+bgMoon.renderOrder = -80;
+scene.add(bgMoon);
+
+const bgHearthMat = new THREE.MeshBasicMaterial({
+  map: bgRadialTexture('rgba(255,200,140,0.85)', 'rgba(255,140,60,0.42)', 'rgba(180,70,26,0.12)'),
+  transparent: true,
+  opacity: 0,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+});
+const bgHearth = new THREE.Mesh(new THREE.PlaneGeometry(3.5, 1.7), bgHearthMat);
+bgHearth.position.set(0, 0.38, -1.5);
+bgHearth.renderOrder = -60;
+scene.add(bgHearth);
+
+/* fireflies */
+const BG_FLIES = 70;
+const bgFlies = makeSoftPoints(BG_FLIES, 0);
+const bgFlyBase = new Float32Array(BG_FLIES * 5);
+{
+  const pos = bgFlies.geometry.attributes.position.array;
+  const sz = bgFlies.geometry.attributes.aSize.array;
+  const al = bgFlies.geometry.attributes.aAlpha.array;
+  const col = bgFlies.geometry.attributes.aColor.array;
+  const tints = [[0.62, 1.0, 0.55], [1.0, 0.98, 0.55], [0.55, 1.0, 0.78], [0.95, 1.0, 0.62]];
+  for (let i = 0; i < BG_FLIES; i++) {
+    const bx = (bgRnd() - 0.5) * 5.0;
+    const by = 0.06 + bgRnd() * 2.5;
+    const bz = -2.2 + bgRnd() * 3.6;
+    bgFlyBase[i * 5] = bx;
+    bgFlyBase[i * 5 + 1] = by;
+    bgFlyBase[i * 5 + 2] = bz;
+    bgFlyBase[i * 5 + 3] = bgRnd() * TAU;
+    bgFlyBase[i * 5 + 4] = 0.25 + bgRnd() * 0.75;
+    pos[i * 3] = bx;
+    pos[i * 3 + 1] = by;
+    pos[i * 3 + 2] = bz;
+    sz[i] = 5.5 + bgRnd() * 6.0;
+    al[i] = 0;
+    const t = tints[i % tints.length];
+    col[i * 3] = t[0];
+    col[i * 3 + 1] = t[1];
+    col[i * 3 + 2] = t[2];
+  }
+  bgFlies.geometry.attributes.position.needsUpdate = true;
+  bgFlies.geometry.attributes.aSize.needsUpdate = true;
+  bgFlies.geometry.attributes.aAlpha.needsUpdate = true;
+}
+scene.add(bgFlies);
+
+/* fireplace embers */
+const BG_EMBERS = 64;
+const bgEmberP = makeSoftPoints(BG_EMBERS, 0);
+const bgEmberBase = new Float32Array(BG_EMBERS * 6);
+{
+  const pos = bgEmberP.geometry.attributes.position.array;
+  const sz = bgEmberP.geometry.attributes.aSize.array;
+  const al = bgEmberP.geometry.attributes.aAlpha.array;
+  const col = bgEmberP.geometry.attributes.aColor.array;
+  const tints = [[1.0, 0.55, 0.18], [1.0, 0.72, 0.32], [1.0, 0.38, 0.10], [1.0, 0.85, 0.55]];
+  for (let i = 0; i < BG_EMBERS; i++) {
+    const a = bgRnd() * TAU;
+    const r = 0.15 + bgRnd() * 0.85;
+    bgEmberBase[i * 6] = Math.cos(a) * r;
+    bgEmberBase[i * 6 + 1] = 0.02 + bgRnd() * 0.9;
+    bgEmberBase[i * 6 + 2] = Math.sin(a) * r * 0.6 - 0.2;
+    bgEmberBase[i * 6 + 3] = bgRnd() * TAU;
+    bgEmberBase[i * 6 + 4] = 0.18 + bgRnd() * 0.55;
+    bgEmberBase[i * 6 + 5] = 0.55 + bgRnd() * 0.75;
+    pos[i * 3] = bgEmberBase[i * 6];
+    pos[i * 3 + 1] = 0;
+    pos[i * 3 + 2] = bgEmberBase[i * 6 + 2];
+    sz[i] = 4.2 + bgRnd() * 4.6;
+    al[i] = 0;
+    const t = tints[i % tints.length];
+    col[i * 3] = t[0];
+    col[i * 3 + 1] = t[1];
+    col[i * 3 + 2] = t[2];
+  }
+  bgEmberP.geometry.attributes.position.needsUpdate = true;
+  bgEmberP.geometry.attributes.aSize.needsUpdate = true;
+}
+scene.add(bgEmberP);
+
+function updateBgFireflies(t, k) {
+  bgFlies.visible = k > 0.012;
+  if (!bgFlies.visible) return;
+  const pos = bgFlies.geometry.attributes.position.array;
+  const al = bgFlies.geometry.attributes.aAlpha.array;
+  for (let i = 0; i < BG_FLIES; i++) {
+    const bx = bgFlyBase[i * 5];
+    const by = bgFlyBase[i * 5 + 1];
+    const bz = bgFlyBase[i * 5 + 2];
+    const ph = bgFlyBase[i * 5 + 3];
+    const sp = bgFlyBase[i * 5 + 4];
+    const a = t * sp + ph;
+    pos[i * 3] = bx + Math.sin(a * 1.15) * 0.26;
+    pos[i * 3 + 1] = by + Math.sin(a * 0.72 + 1.3) * 0.18;
+    pos[i * 3 + 2] = bz + Math.cos(a * 0.93) * 0.20;
+    const tw = 0.50 + 0.50 * Math.pow(Math.max(0, Math.sin(a * 1.9 + 0.6)), 2.0);
+    al[i] = tw * k;
+  }
+  bgFlies.geometry.attributes.position.needsUpdate = true;
+  bgFlies.geometry.attributes.aAlpha.needsUpdate = true;
+  bgFlies.material.uniforms.uOpacity.value = 1;
+}
+
+function updateBgEmbers(t, k) {
+  bgEmberP.visible = k > 0.012;
+  if (!bgEmberP.visible) return;
+  const pos = bgEmberP.geometry.attributes.position.array;
+  const al = bgEmberP.geometry.attributes.aAlpha.array;
+  for (let i = 0; i < BG_EMBERS; i++) {
+    const bx = bgEmberBase[i * 6];
+    const by = bgEmberBase[i * 6 + 1];
+    const bz = bgEmberBase[i * 6 + 2];
+    const ph = bgEmberBase[i * 6 + 3];
+    const sp = bgEmberBase[i * 6 + 4];
+    const life = bgEmberBase[i * 6 + 5];
+    const yy = (by + t * sp) % life;
+    const fade = smoothstep(0.0, 0.12, yy) * (1.0 - smoothstep(life * 0.65, life, yy));
+    pos[i * 3] = bx + Math.sin(t * 0.55 + ph) * 0.055;
+    pos[i * 3 + 1] = yy;
+    pos[i * 3 + 2] = bz + Math.cos(t * 0.47 + ph) * 0.045;
+    al[i] = fade * k * (0.55 + 0.45 * Math.sin(t * 6.0 + ph));
+  }
+  bgEmberP.geometry.attributes.position.needsUpdate = true;
+  bgEmberP.geometry.attributes.aAlpha.needsUpdate = true;
+  bgEmberP.material.uniforms.uOpacity.value = 1;
+}
+
+function updateBackground(ambT) {
+  const cur = BG.cur;
+  const target = BG_PRESETS[BG.target] || BG_PRESETS.galaxy;
+  let dt = ambT - BG.lastT;
+  if (!(dt > 0) || dt > 0.25) dt = 0.016;
+  BG.lastT = ambT;
+  const k = 1 - Math.exp(-dt * 3.2);
+  let settled = true;
+  for (const key of BG_KEYS) {
+    cur[key] += (target[key] - cur[key]) * k;
+    if (Math.abs(target[key] - cur[key]) > 0.0025) settled = false;
+    else cur[key] = target[key];
+  }
+  for (const key of BG_COLORS) {
+    for (let i = 0; i < 3; i++) {
+      cur[key][i] += (target[key][i] - cur[key][i]) * k;
+      if (Math.abs(target[key][i] - cur[key][i]) > 0.0025) settled = false;
+      else cur[key][i] = target[key][i];
+    }
+  }
+
+  const u = backdropMaterial.uniforms;
+  u.uAuroraAmt.value = cur.aurora;
+  u.uRidgeAmt.value = cur.ridge;
+  u.uWaterAmt.value = cur.water;
+  u.uWarmAmt.value = cur.warm;
+  u.uMoonAmt.value = cur.moon;
+  u.uStarAmt.value = cur.star;
+  u.uFireAmt.value = cur.hearth;
+  u.uTint.value.setRGB(cur.tint[0], cur.tint[1], cur.tint[2]);
+  u.uGroundCol.value.setRGB(cur.ground[0], cur.ground[1], cur.ground[2]);
+  u.uMoonCol.value.setRGB(cur.moonCol[0], cur.moonCol[1], cur.moonCol[2]);
+
+  bgSnowNow = cur.snow;
+  bgDustNow = cur.dust;
+  bgFlakeNow = cur.flake;
+  bgWaterNow = cur.water;
+
+  bgPineMat.opacity = cur.pines;
+  bgPineMat2.opacity = cur.pines;
+  bgPineGroup.visible = cur.pines > 0.012;
+  bgMoon.visible = cur.moon > 0.012;
+  bgHearth.visible = cur.hearth > 0.012;
+  bgMoonMat.opacity = cur.moon * 0.66;
+  bgMoonMat.color.setRGB(cur.moonCol[0] * 0.82, cur.moonCol[1] * 0.82, cur.moonCol[2] * 0.82);
+  bgHearthMat.opacity = cur.hearth * 0.30;
+
+  camera.updateMatrixWorld();
+  bgMoonVec.copy(bgMoon.position).project(camera);
+  u.uMoonPos.value.set(bgMoonVec.x * 0.5 + 0.5, bgMoonVec.y * 0.5 + 0.5);
+
+  updateBgFireflies(ambT, cur.flies);
+  updateBgEmbers(ambT, cur.ember);
+}
+
+function setBackground(id) {
+  let key = String(id == null ? '' : id).toLowerCase();
+  if (key === 'lakeside' || key === 'lake' || key === 'moon') key = 'lake';
+  if (!BG_PRESETS[key]) return false;
+  BG.target = key;
+  return true;
+}
+function getBackground() { return BG.target; }
+
 function renderScene(showT, ambT, flags = {}) {
   const dark = !!flags.dark;
   applyCamera(dark ? TL.reveal : showT);
   U.time.value = ambT;
+  updateBackground(ambT);
   dustPoints.rotation.y = (ambT * TAU) / DUST.period;
-  dustPoints.material.uniforms.uOpacity.value = dark ? 0.05 : 0.5 + 0.18 * cameraMove(showT).high;
+  dustPoints.material.uniforms.uOpacity.value = (dark ? 0.05 : 0.5 + 0.18 * cameraMove(showT).high) * bgDustNow;
   PROGRESS.value = dark ? 1 : growthProgress(showT);
   backdropMaterial.uniforms.uTreeGlow.value = dark ? 0.04 : smoothstep(TL.flight - 0.3, TL.grow, showT);
   treeGroup.rotation.y = spinAngle(showT) + orbitYaw;
@@ -2195,7 +2569,7 @@ function renderScene(showT, ambT, flags = {}) {
   treeHalo.visible = !dark;
   spiralMaterial.uniforms.uOpacity.value = dark ? 0.12 : 1.0;
   beadPoints.visible = !dark;
-  ripple.visible = !dark;
+  ripple.visible = !dark && bgWaterNow > 0.3;
   if (darkTree) darkTree.visible = false;
   updateSparks(showT);
   updateSnow(ambT);
@@ -2203,6 +2577,7 @@ function renderScene(showT, ambT, flags = {}) {
   updateTrail(showT);
   updateBeads(showT);
   updateFlakes(ambT);
+  bigFlakes.material.uniforms.uDim.value = dark ? 0.42 : bgFlakeNow;
   updateFireworks(dark ? 0 : showT);
   if (typeof flags.onFrame === 'function') flags.onFrame(showT, ambT, dark);
   bakeBackdrop();
@@ -2283,6 +2658,8 @@ return {
   TL: () => TL,
   resize,
   setFraming,
+  setBackground,
+  getBackground,
   render: renderScene,
   setRevealDuration,
   setQuality,

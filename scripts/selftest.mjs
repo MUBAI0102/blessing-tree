@@ -230,7 +230,7 @@ function expectError(res, status, code, label) {
 
 const BARE_KEYS = ['at', 'color', 'id', 'shape', 'slot'];
 const FULL_KEYS = ['at', 'color', 'id', 'name', 'shape', 'slot', 'wish'];
-const TREE_KEYS = ['createdAt', 'hostName', 'id', 'isOwner', 'title', 'total', 'witnessed'];
+const TREE_KEYS = ['background', 'createdAt', 'hostName', 'id', 'isOwner', 'title', 'total', 'witnessed'];
 
 function assertBareOrnament(item, label) {
   assert.deepEqual(Object.keys(item).sort(), BARE_KEYS, `${label}：裸挂饰只允许 id/slot/shape/color/at，实际 ${JSON.stringify(Object.keys(item))}`);
@@ -274,11 +274,12 @@ function v2Fixture(trees) {
   return { version: 2, trees };
 }
 
-function makeTreeFixture({ id, hostName = '小粉', creatorCid = '', wishes = [], witnessCids = [], createdAt = Date.parse('2026-12-05T10:00:00+08:00') }) {
+function makeTreeFixture({ id, hostName = '小粉', background, creatorCid = '', wishes = [], witnessCids = [], createdAt = Date.parse('2026-12-05T10:00:00+08:00') }) {
   return {
     id,
     hostName,
     title: hostName ? `${hostName}的圣诞树` : '我的圣诞树',
+    ...(background ? { background } : {}),
     createdAt,
     creatorCid,
     witnessCids,
@@ -364,6 +365,130 @@ test('种树：校验、返回结构、每人只能 1 棵、GET /api/my', async 
     expectError(await api(srv.base, '/api/tree', { method: 'GET' }), 404, 'NOT_FOUND', 'GET /api/tree 不存在');
   } finally {
     await srv.stop();
+  }
+});
+
+test('每棵树背景：默认 galaxy、四种都能建、非法 400、旧数据补 galaxy、两树互不影响', async () => {
+  const BACKGROUNDS = ['galaxy', 'fireplace', 'forest', 'lake'];
+  const srv = await startServer({ ADMIN_KEY: 'bg-key' });
+  try {
+    // 缺省 → galaxy
+    const a = await session(srv.base);
+    const def = await createTree(srv.base, a.token, '默认背景树');
+    assert.equal(def.status, 201, def.text);
+    assert.equal(def.json.tree.background, 'galaxy', '缺省背景应为 galaxy');
+    assertTreeSummary(def.json.tree, '种树回包（背景）');
+    assert.equal((await getTree(srv.base, def.json.tree.id)).json.tree.background, 'galaxy');
+    assert.equal((await api(srv.base, '/api/my', { token: a.token })).json.tree.background, 'galaxy');
+
+    // 四种背景都能建，GET 树页 / GET /api/my / 写祝福回包的 tree 都带 background
+    const created = {};
+    for (const background of BACKGROUNDS) {
+      const owner = await session(srv.base);
+      const res = await api(srv.base, '/api/tree', {
+        method: 'POST',
+        body: { hostName: `${background}树`, background },
+        token: owner.token,
+      });
+      assert.equal(res.status, 201, res.text);
+      assert.equal(res.json.tree.background, background, `${background} 应写入`);
+      const page = await getTree(srv.base, res.json.tree.id);
+      assert.equal(page.json.tree.background, background);
+      const my = await api(srv.base, '/api/my', { token: owner.token });
+      assert.equal(my.json.tree.background, background);
+      created[background] = res.json.tree.id;
+    }
+
+    // 两棵树不同背景互不影响
+    assert.equal((await getTree(srv.base, created.fireplace)).json.tree.background, 'fireplace');
+    assert.equal((await getTree(srv.base, created.lake)).json.tree.background, 'lake');
+    assert.equal((await api(srv.base, `/api/my`, { token: (await session(srv.base)).token })).json.tree, null);
+
+    // 写祝福回包里的 tree 也带 background
+    const visitor = await session(srv.base);
+    const wishRes = await addWish(srv.base, created.forest, visitor.token, '在森林背景的树上写祝福');
+    assert.equal(wishRes.status, 201, wishRes.text);
+    assert.equal(wishRes.json.tree.background, 'forest');
+
+    // 非法背景 → 400 BAD_INPUT
+    for (const bad of ['sunset', 'Galaxy', '银河', 42, ['galaxy']]) {
+      const owner = await session(srv.base);
+      const res = await api(srv.base, '/api/tree', {
+        method: 'POST',
+        body: { hostName: '非法背景树', background: bad },
+        token: owner.token,
+      });
+      expectError(res, 400, 'BAD_INPUT', `非法背景 ${JSON.stringify(bad)}`);
+    }
+
+    // null / 空串按缺省 galaxy 容错
+    for (const fallback of [null, '']) {
+      const owner = await session(srv.base);
+      const res = await api(srv.base, '/api/tree', {
+        method: 'POST',
+        body: { hostName: '空背景树', background: fallback },
+        token: owner.token,
+      });
+      assert.equal(res.status, 201, res.text);
+      assert.equal(res.json.tree.background, 'galaxy');
+    }
+
+    // 管理页展示背景中文名
+    const adminPage = await api(srv.base, '/admin?key=bg-key');
+    assert.equal(adminPage.status, 200);
+    for (const label of ['银河', '壁炉', '森林', '湖边']) {
+      assert.ok(adminPage.text.includes(label), `管理页应显示背景「${label}」`);
+    }
+  } finally {
+    await srv.stop();
+  }
+
+  // 旧数据没有 background：v2 文件与 v1 迁移都应补 galaxy
+  serverSeq += 1;
+  const dir = join(TMP_ROOT, `bg-old-${serverSeq}`);
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, 'wishes.json');
+  const oldCid = cidFor(4242);
+  const legacyCid = cidFor(4343);
+  await writeFile(file, JSON.stringify(v2Fixture({
+    oldtree: {
+      id: 'oldtree',
+      hostName: '旧树',
+      title: '旧树的圣诞树',
+      createdAt: Date.parse('2026-12-05T10:00:00+08:00'),
+      creatorCid: oldCid,
+      witnessCids: [],
+      wishes: [
+        wishRecord({ slot: 0, cid: legacyCid, wish: '旧数据祝福' }),
+      ],
+    },
+  })), 'utf8');
+  const old = await startServer({ DATA_FILE: file });
+  try {
+    const page = await getTree(old.base, 'oldtree');
+    assert.equal(page.json.tree.background, 'galaxy', '旧 v2 数据缺 background 应补 galaxy');
+    assert.equal((await getTree(old.base, 'oldtree')).json.ornaments.length, 1, '旧祝福不能丢');
+    const owner = await session(old.base, oldCid);
+    assert.equal((await api(old.base, '/api/my', { token: owner.token })).json.tree.background, 'galaxy');
+  } finally {
+    await old.stop();
+  }
+
+  // v1 单树数据迁移后同样补 galaxy
+  serverSeq += 1;
+  const dir1 = join(TMP_ROOT, `bg-v1-${serverSeq}`);
+  await mkdir(dir1, { recursive: true });
+  const v1File = join(dir1, 'wishes.json');
+  await writeFile(v1File, JSON.stringify(legacyFixture({
+    siteHostName: '小粉',
+    wishes: [wishRecord({ slot: 0, cid: cidFor(55), wish: 'v1 旧祝福' })],
+  })), 'utf8');
+  const migrated = await startServer({ DATA_FILE: v1File });
+  try {
+    const page = await getTree(migrated.base, 'legacy');
+    assert.equal(page.json.tree.background, 'galaxy', 'v1 迁移树应补 galaxy');
+  } finally {
+    await migrated.stop();
   }
 });
 

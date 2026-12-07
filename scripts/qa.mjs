@@ -92,6 +92,10 @@ const SHOT_DESCRIPTIONS = {
   'qa-18-full-reveal-mobile.png': '完整版揭幕进行中：大五角星螺旋升到树腰/树顶（9s）',
   'qa-19-treeA-3d-lit-mobile.png': '树 A 点亮后 3D 环绕：名字标签 + 拖动旋转提示',
   'qa-20-themeB-3d-lit-mobile.png': '第二套主题的 3D 点亮树（名字标签 + 与树 A 不同配色）',
+  'qa-21-bg-galaxy-mobile.png': '银河背景点亮态（3D + 名字标签）',
+  'qa-22-bg-fireplace-mobile.png': '壁炉背景点亮态（3D + 名字标签）',
+  'qa-23-bg-forest-mobile.png': '森林背景点亮态（3D + 名字标签）',
+  'qa-24-bg-lake-mobile.png': '湖边背景点亮态（3D + 名字标签）',
 };
 
 /* ------------------------------------------------------------------ *
@@ -225,8 +229,9 @@ async function apiSessionQuiet(cid) {
   return res.json;
 }
 
-async function apiCreateTree(token, hostName) {
-  return http('/api/tree', { method: 'POST', token, body: { hostName } });
+async function apiCreateTree(token, hostName, background) {
+  const body = background ? { hostName, background } : { hostName };
+  return http('/api/tree', { method: 'POST', token, body });
 }
 
 async function apiWish(treeId, token, body) {
@@ -633,6 +638,7 @@ async function readSceneInfo() {
       revealShort: s.reveal ? Boolean(s.reveal.short) : null,
       revealDuration: s.reveal ? Number(s.reveal.duration) : null,
       hasReveal: Boolean(s.reveal),
+      background: s.background || null,
     };
   })()`);
 }
@@ -722,6 +728,38 @@ async function readLabels() {
   })()`);
 }
 
+/** 读取建树页背景选择器 */
+async function readBackgroundPicker() {
+  return evaluate(String.raw`(() => {
+    const wrap = document.getElementById('landing-bg');
+    if (!wrap) return { exists: false };
+    const options = Array.from(wrap.querySelectorAll('.bg-option')).map((node) => ({
+      id: node.dataset.bg || '',
+      active: node.classList.contains('is-active'),
+      checked: node.getAttribute('aria-checked'),
+      label: (node.querySelector('.bg-name')?.textContent || '').trim(),
+    }));
+    return {
+      exists: true,
+      count: options.length,
+      ids: options.map((option) => option.id),
+      activeId: (options.find((option) => option.active) || {}).id || '',
+      options,
+    };
+  })()`);
+}
+
+async function clickBackgroundOption(id) {
+  const clicked = await evaluate(String.raw`(() => {
+    const target = document.querySelector('#landing-bg .bg-option[data-bg="' + ${JSON.stringify(id)} + '"]');
+    if (!target) return false;
+    target.click();
+    return true;
+  })()`);
+  await sleep(200);
+  return clicked;
+}
+
 /** 读取挂饰小卡片状态 */
 async function readWishCard() {
   return evaluate(String.raw`(() => {
@@ -803,6 +841,31 @@ async function phasePlantTree() {
   await setViewport(390, 844, 2, true);
   await sleep(500);
 
+  // 建树页背景选择器：默认 galaxy、点击可切换、入口预览同步
+  const picker0 = await readBackgroundPicker();
+  must(picker0.exists, '建树页有 #landing-bg 背景选择器', picker0);
+  expect(
+    '背景选择器有 4 个选项（galaxy/fireplace/forest/lake）',
+    picker0.count === 4 && picker0.ids.join(',') === 'galaxy,fireplace,forest,lake',
+    picker0
+  );
+  expect(
+    '背景选择器默认选中 galaxy',
+    picker0.activeId === 'galaxy' && (picker0.options.find((option) => option.id === 'galaxy') || {}).checked === 'true',
+    picker0
+  );
+  await clickBackgroundOption('fireplace');
+  const pickerFire = await readBackgroundPicker();
+  expect(
+    '点「壁炉」后 is-active 切换到 fireplace',
+    pickerFire.activeId === 'fireplace' && (pickerFire.options.find((option) => option.id === 'fireplace') || {}).active === true,
+    pickerFire
+  );
+  const previewScene = await readSceneInfo();
+  expect('入口树场景预览背景同步 fireplace', previewScene.background === 'fireplace', previewScene);
+  await clickBackgroundOption('galaxy');
+  expect('切回 galaxy 生效', (await readBackgroundPicker()).activeId === 'galaxy');
+
   await evaluate(String.raw`(() => {
     const input = document.getElementById('landing-name');
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -844,11 +907,14 @@ async function phasePlantTree() {
     emptyTree.status === 200 && emptyTree.json?.tree?.total === 0 && emptyTree.json?.wishes === null,
     emptyTree.json
   );
+  expect('树 A 建树回包/详情 background = galaxy（默认）', emptyTree.json?.tree?.background === 'galaxy', emptyTree.json?.tree?.background);
 
   await evaluate(String.raw`document.getElementById('btn-share-open-tree').click(), true`);
   await waitTreePage();
   const ownerView = await pageSnapshot();
   expect('打开自己的树：host-bar 可见', ownerView.hostBarHidden === false, ownerView.hostBarHidden);
+  const ownerScene = await readSceneInfo();
+  expect('树页 scene.background 与 tree.background 一致（galaxy）', ownerScene.background === 'galaxy', ownerScene);
   expect('自己树上 host-bar 标题是「这是你的树」', /你的树/.test(ownerView.hostBarTitle), ownerView.hostBarTitle);
   expect('树页标题含「小粉的圣诞树」', /小粉的圣诞树/.test(treeTitleOf(ownerView)), treeTitleOf(ownerView));
   expect('树页 CTA「挂一个祝福」', /挂一个祝福/.test(ownerView.hang), ownerView.hang);
@@ -998,6 +1064,8 @@ async function phaseFriendFlow(treeAId) {
     input.dispatchEvent(new Event('input', { bubbles: true }));
     return true;
   })()`);
+  // 朋友这次选「壁炉」背景建树，验证 UI 选择器传参
+  await clickBackgroundOption('fireplace');
   await evaluate(String.raw`document.getElementById('btn-create-tree').click(), true`);
   await waitForExpr(String.raw`!document.getElementById('share-done').hidden`, { timeout: 20000, label: '朋友种树成功：分享层出现' });
   await sleep(600);
@@ -1005,6 +1073,8 @@ async function phaseFriendFlow(treeAId) {
   expect('朋友种树成功后分享层链接为 /t/<8 位>', /\/t\/[a-z0-9]{8}$/.test(friendShared.shareLink), friendShared.shareLink);
   const treeBId = (friendShared.shareLink.match(/\/t\/([a-z0-9]{8})$/) || [])[1];
   must(treeBId && TREE_ID_RE.test(treeBId) && treeBId !== treeAId, '拿到第二棵树 treeId 且与第一棵不同', treeBId);
+  const friendMyTree = await http('/api/my', { token: friendIdentity.token });
+  expect('朋友树 B 的 background = fireplace（UI 选择器传参生效）', friendMyTree.json?.tree?.background === 'fireplace', friendMyTree.json?.tree);
 
   const friendDuplicate = await apiCreateTree(friendIdentity.token, '再种一棵');
   expect('朋友同 cid 再建树 → 409 TREE_EXISTS', friendDuplicate.status === 409 && friendDuplicate.json?.error?.code === 'TREE_EXISTS', friendDuplicate.status);
@@ -1025,6 +1095,8 @@ async function phaseFriendFlow(treeAId) {
   await waitTreePage();
   const treeBView = await pageSnapshot();
   expect('打开自己的第二棵树：host-bar 可见', treeBView.hostBarHidden === false, treeBView.hostBarHidden);
+  const treeBScene = await readSceneInfo();
+  expect('树 B 树页 scene.background = fireplace', treeBScene.background === 'fireplace', treeBScene);
   expect('第二棵树标题含「阿橘的圣诞树」', /阿橘的圣诞树/.test(treeTitleOf(treeBView)), treeTitleOf(treeBView));
   await expectNoHorizontalScroll('第二棵树（390×844）');
   await shot('qa-09-treeB-owner-mobile.png');
@@ -1389,6 +1461,47 @@ async function phaseRenameAndAdmin(treeAId, treeBId, owner, friend, crowd) {
 }
 
 /* ------------------------------------------------------------------ *
+ * A4b：背景字段 API（四套背景建树 / 非法 400 / 缺省 galaxy）
+ * ------------------------------------------------------------------ */
+
+async function phaseBackgroundTrees() {
+  phase('A4b · 背景字段：四套背景建树 / 非法 400 / 缺省 galaxy');
+  const list = [];
+  for (const background of ['galaxy', 'fireplace', 'forest', 'lake']) {
+    const session = await apiSessionQuiet(undefined);
+    const created = await apiCreateTree(session.token, `背景${background}`, background);
+    must(created.status === 201 && created.json?.tree?.id, `创建 ${background} 背景树`, created.status);
+    const id = created.json.tree.id;
+    expect(`${background}：建树回包 tree.background 正确`, created.json.tree.background === background, created.json.tree);
+    const byId = await http(`/api/tree/${id}`);
+    expect(`${background}：GET /api/tree 的 background 正确`, byId.json?.tree?.background === background, byId.json?.tree);
+    const my = await http('/api/my', { token: session.token });
+    expect(`${background}：GET /api/my 的 background 正确`, my.json?.tree?.background === background, my.json?.tree);
+    for (let i = 0; i < 2; i += 1) {
+      const writer = await apiSessionQuiet(undefined);
+      const wish = await apiWish(id, writer.token, {
+        wish: `${background} 背景第 ${i + 1} 条祝福`,
+        name: ['小星', '阿月'][i],
+        shape: ['star', 'bell'][i],
+        color: ['gold', 'ice'][i],
+      });
+      must(wish.status === 201, `${background} 背景树第 ${i + 1} 条祝福写入`, wish.status);
+    }
+    const seeded = await apiTree(id);
+    expect(`${background} 背景树共 2 条祝福`, seeded.json?.tree?.total === 2, seeded.json?.tree?.total);
+    list.push({ id, background });
+  }
+  const badSession = await apiSessionQuiet(undefined);
+  const bad = await apiCreateTree(badSession.token, '非法背景', 'neon');
+  expect('非法背景 POST /api/tree → 400 BAD_INPUT', bad.status === 400 && bad.json?.error?.code === 'BAD_INPUT', { status: bad.status, body: bad.json });
+  const defaultSession = await apiSessionQuiet(undefined);
+  const fallback = await apiCreateTree(defaultSession.token, '缺省背景树');
+  expect('缺省 background → galaxy', fallback.status === 201 && fallback.json?.tree?.background === 'galaxy', fallback.json?.tree);
+  await http(`/api/admin/tree/${fallback.json.tree.id}?key=${encodeURIComponent(ADMIN_KEY)}`, { method: 'DELETE' });
+  return list;
+}
+
+/* ------------------------------------------------------------------ *
  * A5：旧 v1 单树数据迁移 /t/legacy
  * ------------------------------------------------------------------ */
 
@@ -1425,6 +1538,7 @@ async function phaseLegacyMigration() {
   expect('GET /api/tree/legacy → 200', legacy.status === 200, legacy.status);
   expect('legacy 树 total = 2', legacy.json?.tree?.total === 2, legacy.json?.tree?.total);
   expect('legacy 树标题含旧 hostName「老张」', /老张/.test(legacy.json?.tree?.title || ''), legacy.json?.tree);
+  expect('旧 v1 树缺 background 时默认 galaxy', legacy.json?.tree?.background === 'galaxy', legacy.json?.tree?.background);
   expect('点亮前 legacy 树 wishes=null、ornaments=2', legacy.json?.wishes === null && legacy.json?.ornaments?.length === 2, legacy.json);
   expect('点亮前匿名响应不泄漏旧祝福全文', LEGACY_OLD_WISHES.every((wish) => !legacy.text.includes(wish)));
 
@@ -1437,6 +1551,8 @@ async function phaseLegacyMigration() {
   const legacyView = await pageSnapshot();
   expect('页面 /t/legacy 可打开且标题含「老张」', /老张/.test(treeTitleOf(legacyView)), treeTitleOf(legacyView));
   expect('legacy 树页总数 = 2', legacyView.total === '2', legacyView.total);
+  const legacyScene = await readSceneInfo();
+  expect('legacy 树页 scene.background = galaxy（缺省）', legacyScene.background === 'galaxy', legacyScene);
   await evaluate(String.raw`document.getElementById('btn-wall').click(), true`);
   await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 10000, label: 'legacy 祝福墙打开' });
   await waitForExpr(String.raw`document.querySelectorAll('#wall-grid .wish-card').length >= 2`, { timeout: 10000, label: 'legacy 墙 2 张卡片' });
@@ -1462,15 +1578,15 @@ async function phaseLegacyMigration() {
  * 阶段 B：点亮后（主数据）
  * ------------------------------------------------------------------ */
 
-async function phaseLit(treeAId, treeBId, extraTreeId, treeAVisual) {
+async function phaseLit(treeAId, treeBId, extraTreeId, treeAVisual, bgTrees = []) {
   phase('B0 · 用 LIGHT_AT=过去 重启主数据服务');
   const health = await startServer({ LIGHT_AT: LIT_LIGHT_AT }, 'lit');
   must(health.phase === 'lit', '重启后 phase = lit', health.phase);
-  const expectedTrees = extraTreeId ? 3 : 2;
+  const expectedTrees = (extraTreeId ? 3 : 2) + bgTrees.length;
   expect(`点亮后 trees = ${expectedTrees}`, health.trees === expectedTrees, health.trees);
-  const expectedWishes = extraTreeId ? 10 : 8;
+  const expectedWishes = (extraTreeId ? 10 : 8) + bgTrees.length * 2;
   expect(
-    `点亮后 wishes = ${expectedWishes}（树 A 6 + 树 B 2${extraTreeId ? ' + 主题对照树 2' : ''}）`,
+    `点亮后 wishes = ${expectedWishes}（树 A 6 + 树 B 2${extraTreeId ? ' + 主题对照树 2' : ''} + ${bgTrees.length} 棵背景树各 2 条）`,
     health.wishes === expectedWishes,
     health.wishes
   );
@@ -1826,11 +1942,53 @@ async function phaseLit(treeAId, treeBId, extraTreeId, treeAVisual) {
   await expectNoHorizontalScroll('第二套主题点亮后 3D（390×844）');
   await shot('qa-20-themeB-3d-lit-mobile.png');
 
+  // 四套背景点亮态截图（galaxy/fireplace/forest/lake）
+  phase('B3b · 四套背景点亮态截图（galaxy/fireplace/forest/lake）');
+  const bgShots = {
+    galaxy: 'qa-21-bg-galaxy-mobile.png',
+    fireplace: 'qa-22-bg-fireplace-mobile.png',
+    forest: 'qa-23-bg-forest-mobile.png',
+    lake: 'qa-24-bg-lake-mobile.png',
+  };
+  for (const bgTree of bgTrees) {
+    await clearIdentity();
+    await gotoTree(bgTree.id);
+    await waitForExpr(String.raw`Boolean(document.body && document.body.classList.contains('is-revealing'))`, {
+      timeout: 25000,
+      interval: 50,
+      label: `${bgTree.background} 背景树进入揭幕`,
+    });
+    await waitForExpr(String.raw`!document.body.classList.contains('is-revealing') && document.body.classList.contains('is-lit')`, {
+      timeout: 25000,
+      label: `${bgTree.background} 背景树揭幕结束`,
+    });
+    await sleep(700);
+    const bgChrome = await readChrome();
+    expect(`${bgTree.background} 背景树点亮后不自动开墙`, bgChrome.wallHidden === true, bgChrome);
+    const bgScene = await readSceneInfo();
+    expect(`${bgTree.background} 背景树 scene.background 与 tree.background 一致`, bgScene.background === bgTree.background, bgScene);
+    await waitForExpr(
+      String.raw`(() => { const w = document.getElementById('ornament-labels'); return w && !w.hidden && document.querySelectorAll('.ornament-label:not([hidden])').length > 0; })()`,
+      { timeout: 8000, interval: 120, label: `${bgTree.background} 背景树名字标签` }
+    );
+    const bgLabels = await readLabels();
+    expect(`${bgTree.background} 背景树名字标签 1..11`, bgLabels.count >= 1 && bgLabels.count <= 11, bgLabels.count);
+    await waitForExpr(String.raw`Boolean(window.__treeScene && window.__treeScene._greet) && window.__treeScene._greet.opacity > 0.5`, {
+      timeout: 8000,
+      interval: 100,
+      label: `${bgTree.background} 背景树 Merry Christmas 淡入`,
+    });
+    await expectNoHorizontalScroll(`${bgTree.background} 背景（390×844）`);
+    await shot(bgShots[bgTree.background]);
+  }
+
   phase('B4 · 点亮后桌面 1280×800（3D 环绕 / 名字标签）');
   await setViewport(1280, 800, 1, false);
   await sleep(900);
   const orbitDesktop = await readSceneInfo();
   expect('桌面端点亮后 3D 环绕仍开启', orbitDesktop.orbitEnabled === true, orbitDesktop);
+  const desktopScene = await readSceneInfo();
+  expect('桌面端当前背景为最后一棵背景树（lake）', desktopScene.background === 'lake', desktopScene);
   await waitForExpr(
     String.raw`(() => { const w = document.getElementById('ornament-labels'); return w && !w.hidden && document.querySelectorAll('.ornament-label:not([hidden])').length > 0; })()`,
     { timeout: 8000, interval: 120, label: '桌面端点后名字标签出现' }
@@ -1953,8 +2111,9 @@ async function main() {
     await phaseSlotOrderScreenshot();
     await phaseFullRevealScreenshot(planted.treeAId);
     const adminInfo = await phaseRenameAndAdmin(planted.treeAId, friend.treeBId, planted, friend, seeded.crowd);
+    const bgTrees = await phaseBackgroundTrees();
     await phaseLegacyMigration();
-    await phaseLit(planted.treeAId, friend.treeBId, adminInfo.extraTreeId, adminInfo.treeAVisual);
+    await phaseLit(planted.treeAId, friend.treeBId, adminInfo.extraTreeId, adminInfo.treeAVisual, bgTrees);
   } catch (error) {
     expect(`执行中断：${error.message.split('\n')[0]}`, false, error.message);
     try {

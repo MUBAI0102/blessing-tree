@@ -486,6 +486,117 @@ body.is-locked {
   margin-top: 12px;
 }
 
+/* 建树：背景选择（4 个 CSS 渐变小预览） */
+.landing-bg {
+  margin: 18px 0 14px;
+}
+
+.landing-bg-label {
+  margin: 0 0 9px;
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  color: var(--ink-dim);
+}
+
+.landing-bg-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.bg-option {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 6px 4px 5px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--ink-dim);
+  font-family: var(--font-sans);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: border-color 0.28s, background 0.28s, box-shadow 0.28s;
+}
+
+.bg-option:focus-visible {
+  outline: 1px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.bg-option:active {
+  transform: scale(0.97);
+}
+
+.bg-preview {
+  display: block;
+  width: 100%;
+  height: 38px;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.bg-name {
+  font-size: 9.5px;
+  line-height: 1.3;
+  letter-spacing: 0.06em;
+  color: var(--ink-mute);
+}
+
+.bg-option.is-active {
+  border-color: rgba(240, 211, 154, 0.6);
+  background: rgba(240, 211, 154, 0.08);
+  box-shadow: 0 0 0 1px rgba(240, 211, 154, 0.16), 0 10px 26px -18px rgba(240, 211, 154, 0.55);
+}
+
+.bg-option.is-active .bg-name {
+  color: var(--gold);
+}
+
+/* 4 套背景的小预览（纯 CSS，不依赖 3D） */
+.bg-galaxy {
+  background:
+    radial-gradient(70% 90% at 28% 22%, rgba(86, 128, 196, 0.9), rgba(30, 40, 86, 0) 62%),
+    radial-gradient(60% 80% at 78% 64%, rgba(150, 108, 196, 0.55), rgba(20, 24, 58, 0) 66%),
+    linear-gradient(160deg, #0a1430 0%, #1b1a42 58%, #070c1c 100%);
+}
+
+.bg-fireplace {
+  background:
+    radial-gradient(64% 88% at 50% 92%, #ffb266 0%, #e0602c 32%, #7c2a14 62%, #240a06 100%),
+    linear-gradient(0deg, #2a0f0a, #180b08);
+}
+
+.bg-forest {
+  background:
+    radial-gradient(80% 60% at 50% 8%, rgba(150, 210, 178, 0.42), rgba(12, 32, 24, 0) 64%),
+    linear-gradient(180deg, #0c2019 0%, #1b3a2b 56%, #07110d 100%);
+}
+
+.bg-lake {
+  background:
+    radial-gradient(46% 46% at 66% 24%, rgba(196, 226, 255, 0.65), rgba(12, 28, 44, 0) 70%),
+    linear-gradient(180deg, #0b1c2e 0%, #16405a 54%, #07131f 100%);
+}
+
+@media (max-width: 380px) {
+  .landing-bg-grid {
+    gap: 6px;
+  }
+
+  .bg-preview {
+    height: 34px;
+  }
+
+  .bg-name {
+    font-size: 9px;
+  }
+}
+
 .landing-error:not([hidden]) {
   margin-top: 14px;
 }

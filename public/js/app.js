@@ -34,6 +34,24 @@ const DEFAULT_LIGHT_AT = Date.parse('2026-12-24T20:00:00+08:00');
 const DEFAULT_SITE_TITLE = '平安夜 · 祝福树';
 const DEFAULT_DOC_TITLE = '种一棵我的圣诞树 · 2026 平安夜';
 
+/* 背景枚举（与 server / tree.js 契约一致；旧数据缺省 galaxy） */
+const BACKGROUNDS = [
+  { id: 'galaxy', label: '银河' },
+  { id: 'fireplace', label: '壁炉' },
+  { id: 'forest', label: '森林' },
+  { id: 'lake', label: '湖边' },
+];
+const BACKGROUND_IDS = BACKGROUNDS.map((b) => b.id);
+const BACKGROUND_LABELS = BACKGROUNDS.reduce((acc, b) => {
+  acc[b.id] = b.label;
+  return acc;
+}, {});
+
+function normalizeBackground(value) {
+  const v = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return BACKGROUND_IDS.includes(v) ? v : 'galaxy';
+}
+
 const byId = (id) => document.getElementById(id);
 
 /* ------------------------------------------------------------------ *
@@ -185,6 +203,8 @@ const S = {
   shareDoneTree: null,
   selectedShape: 'ball',
   selectedColor: 'gold',
+  selectedBackground: 'galaxy',
+  background: 'galaxy',
 
   overlayStack: [],
   wallToken: 0,
@@ -590,6 +610,7 @@ function normalizeTreeSummary(raw) {
     id,
     title,
     hostName,
+    background: normalizeBackground(t.background),
     createdAt: Number(t.createdAt) || 0,
     isOwner: Boolean(t.isOwner),
     total: Number.isFinite(Number(t.total)) ? Number(t.total) : 0,
@@ -757,7 +778,8 @@ function setLandingCopy(hasTree) {
 function fillMyTreeCard(tree) {
   if (!tree) return;
   setText(el.myTreeTitle, tree.title);
-  setText(el.myTreeCount, `${tree.total} 个祝福已封存`);
+  const bg = normalizeBackground(tree.background);
+  setText(el.myTreeCount, `${tree.total} 个祝福已封存 · ${BACKGROUND_LABELS[bg]}背景`);
   if (el.myTreeCard) el.myTreeCard.hidden = false;
   if (el.landingForm) el.landingForm.hidden = true;
   setLandingCopy(true);
@@ -800,6 +822,7 @@ async function renderLanding(seq) {
 }
 
 function sceneLanding() {
+  S.background = 'galaxy';
   ensureScene(LANDING_SCENE_SEED);
   if (!S.scene) return;
   try {
@@ -811,6 +834,84 @@ function sceneLanding() {
   } catch (err) {
     /* ignore */
   }
+  applySceneBackground();
+}
+
+/* ------------------------------------------------------------------ *
+ * 建树：背景选择器（动态插入 landing 表单，不改 index.html）
+ * ------------------------------------------------------------------ */
+
+function selectLandingBackground(id) {
+  S.selectedBackground = normalizeBackground(id);
+  updateLandingBackgroundPicker();
+  // 入口页即时预览（tree.js 支持 setBackground 时才有）
+  if (S.route === 'landing' && S.scene && typeof S.scene.setBackground === 'function') {
+    try {
+      S.scene.setBackground(S.selectedBackground);
+    } catch (err) {
+      /* ignore */
+    }
+  }
+}
+
+function updateLandingBackgroundPicker() {
+  const wrap = byId('landing-bg');
+  if (!wrap) return;
+  wrap.querySelectorAll('.bg-option').forEach((btn) => {
+    const active = btn.dataset.bg === S.selectedBackground;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-checked', active ? 'true' : 'false');
+  });
+}
+
+function buildLandingBackgroundPicker() {
+  if (!el.landingForm || byId('landing-bg')) {
+    updateLandingBackgroundPicker();
+    return;
+  }
+  const wrap = document.createElement('div');
+  wrap.className = 'landing-bg';
+  wrap.id = 'landing-bg';
+  wrap.setAttribute('role', 'radiogroup');
+  wrap.setAttribute('aria-label', '背景');
+
+  const label = document.createElement('p');
+  label.className = 'landing-bg-label';
+  label.textContent = '选一个背景';
+  wrap.appendChild(label);
+
+  const grid = document.createElement('div');
+  grid.className = 'landing-bg-grid';
+  BACKGROUNDS.forEach((bg) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'bg-option';
+    btn.dataset.bg = bg.id;
+    btn.setAttribute('role', 'radio');
+    btn.setAttribute('aria-checked', 'false');
+    btn.setAttribute('aria-label', `${bg.label}背景`);
+
+    const preview = document.createElement('span');
+    preview.className = `bg-preview bg-${bg.id}`;
+    preview.setAttribute('aria-hidden', 'true');
+    btn.appendChild(preview);
+
+    const name = document.createElement('span');
+    name.className = 'bg-name';
+    name.textContent = bg.label;
+    btn.appendChild(name);
+
+    btn.addEventListener('click', () => selectLandingBackground(bg.id));
+    grid.appendChild(btn);
+  });
+  wrap.appendChild(grid);
+
+  if (el.btnCreateTree && el.btnCreateTree.parentNode === el.landingForm) {
+    el.landingForm.insertBefore(wrap, el.btnCreateTree);
+  } else {
+    el.landingForm.appendChild(wrap);
+  }
+  updateLandingBackgroundPicker();
 }
 
 /** 入口页的装饰性挂饰：固定种子、非真实数据，只负责「第一眼好看」 */
@@ -859,7 +960,20 @@ async function createTree(event) {
   setLandingError('');
   setBusy(el.btnCreateTree, true, '正在种树…');
   try {
-    const data = await api('/api/tree', { method: 'POST', body: { hostName } });
+    const desiredBackground = normalizeBackground(S.selectedBackground);
+    let data;
+    try {
+      data = await api('/api/tree', { method: 'POST', body: { hostName, background: desiredBackground } });
+    } catch (err) {
+      // 旧后端可能还不认识 background 字段：退化为不带字段再试一次（默认 galaxy）
+      if (err && err.code === 'BAD_INPUT' && desiredBackground !== 'galaxy') {
+        data = await api('/api/tree', { method: 'POST', body: { hostName } });
+      } else if (err && err.code === 'BAD_INPUT') {
+        data = await api('/api/tree', { method: 'POST', body: { hostName } });
+      } else {
+        throw err;
+      }
+    }
     const tree = normalizeTreeSummary(data && data.tree);
     const sharePath = data && typeof data.sharePath === 'string' ? data.sharePath : `/t/${tree.id}`;
     if (!tree.id) throw apiError('树没种成，再试一次', 'SERVER_ERROR', 0, data);
@@ -942,18 +1056,9 @@ async function renderTree(treeId, seq) {
   S.mineCount = 0;
   setPage('tree');
   showTreeLoading();
-  // 每棵树独立主题：seed = treeId；换树时 ensureScene 会销毁重建
-  ensureScene(treeId);
-  if (S.scene) {
-    try {
-      S.scene.setOrnaments([]);
-      S.ornSig = '';
-      S.scene.setMode('dark');
-      S.sceneMode = 'dark';
-    } catch (err) {
-      /* ignore */
-    }
-  }
+  // 场景等拿到树的 background 后再建：每棵树 seed/背景都不同，换树直接销毁旧场景
+  disposeScene();
+  S.background = 'galaxy';
 
   const myPromise = fetchMyTree();
   try {
@@ -991,8 +1096,10 @@ function applyTreeState(state) {
   S.serverOffset = state.now - Date.now();
   S.witnessed = state.tree.witnessed || S.witnessed;
   S.treeFull = S.total >= MAX_SLOTS;
+  S.background = normalizeBackground(state.tree.background);
 
   syncSceneForTree();
+  applySceneBackground();
   renderTreeChrome();
 
   if (isLit()) {
@@ -1167,6 +1274,7 @@ function ensureScene(seed) {
       mode: 'dark',
       growth: 0,
       seed: wanted,
+      background: normalizeBackground(S.background),
       onOrnamentClick: handleTreeOrnamentClick,
       reducedMotion: S.reducedMotion,
     });
@@ -1180,6 +1288,20 @@ function ensureScene(seed) {
   return S.scene;
 }
 
+/**
+ * 背景：旧树/旧后端没有 background 字段时兜底 galaxy；
+ * tree.js 若支持 setBackground 就动态切，否则依赖构造时的 opts.background。
+ */
+function applySceneBackground() {
+  const bg = normalizeBackground(S.background);
+  if (!S.scene) return;
+  try {
+    if (typeof S.scene.setBackground === 'function') S.scene.setBackground(bg);
+  } catch (err) {
+    /* ignore */
+  }
+}
+
 function syncSceneForTree() {
   ensureScene(S.treeId || LANDING_SCENE_SEED);
   if (!S.scene) return;
@@ -1188,6 +1310,7 @@ function syncSceneForTree() {
   } catch (err) {
     /* ignore */
   }
+  applySceneBackground();
   const list = sceneOrnamentList();
   const sig = ornSignature(list);
   if (sig !== S.ornSig) {
@@ -2748,6 +2871,7 @@ function init() {
   };
 
   buildPickers();
+  buildLandingBackgroundPicker();
   bindEvents();
   // 3D 环绕下挂饰名字标签跟着投影走
   setInterval(updateOrnamentLabels, 130);
