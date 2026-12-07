@@ -27,7 +27,7 @@ const LS_TOKEN = 'tree.token';
 const MAX_SLOTS = 999;
 const WISH_MAX = 60;
 const NAME_MAX = 12;
-const CLOCK_TICK = 500;
+const CLOCK_TICK = 1000;
 const EASE_FALLBACK = 700;
 
 const DEFAULT_LIGHT_AT = Date.parse('2026-12-24T20:00:00+08:00');
@@ -688,6 +688,7 @@ function resetRouteUI() {
   S.wallToken++;
   if (el.hostBar) el.hostBar.hidden = true;
   if (el.orbitHint) el.orbitHint.hidden = true;
+  hideOrnamentLabels();
   el.body.classList.remove('is-lit');
 }
 
@@ -1025,11 +1026,12 @@ function renderTreeChrome() {
   setText(el.heroEyebrow, lit ? `${lightDateLabel()} · 已点亮` : '2026 · 平安夜');
   setHeroTitle(lit, mine);
   if (lit) {
-    if (el.heroSub) el.heroSub.replaceChildren(document.createTextNode(total > 0 ? `${total} 个祝福，一起亮着。` : '树亮了，还没有祝福。'));
+    if (el.heroSub) el.heroSub.replaceChildren(document.createTextNode(total > 0 ? `${total} 个祝福，一起亮着` : '树亮了，还没有祝福'));
   } else if (mine > 0) {
-    setRich(el.heroSub, '你的祝福已经挂上去了。', '点亮之前，谁也看不到它——除了你。');
+    // 句尾不带「。」，中间句号保留
+    setRich(el.heroSub, '你的祝福已经挂上去了。', '点亮之前，谁也看不到它——除了你');
   } else {
-    setText(el.heroSub, `写下你的祝福，${lightLabel(false)} 一起点亮。`);
+    setText(el.heroSub, `写下你的祝福，${lightLabel(false)} 一起点亮`);
   }
 
   setText(STAT_LABELS.total, lit ? '个祝福已点亮' : STAT_LABEL_DEFAULT.total);
@@ -1071,8 +1073,8 @@ function renderTreeChrome() {
 
   if (!lit && mine === 0) {
     let note;
-    if (S.lockedByServer) note = '所有的祝福都已经封存了。12 月 24 日 20:00，回来一起点亮。';
-    else if (S.treeFull) note = '这棵树的 999 个挂位已经满了。12 月 24 日 20:00，回来看看它亮。';
+    if (S.lockedByServer) note = '所有的祝福都已经封存了。12 月 24 日 20:00，回来一起点亮';
+    else if (S.treeFull) note = '这棵树的 999 个挂位已经满了。12 月 24 日 20:00，回来看看它亮';
     else note = '点亮之前，只有你自己看得到你的祝福';
     setText(el.heroNote, note);
   }
@@ -1085,8 +1087,13 @@ function renderTreeChrome() {
   if (lit) {
     if (el.heroCountdown) el.heroCountdown.hidden = true;
     setText(el.topbarPhase, `已点亮 · ${total} 个祝福`);
+  } else {
+    // 顶栏保持静态文案，不再显示倒计时
+    setText(el.topbarPhase, '2026 · 平安夜');
   }
   updateOrbitHint();
+  if (lit) updateOrnamentLabels();
+  else hideOrnamentLabels();
 }
 
 function setHeroTitle(lit, mine) {
@@ -1282,15 +1289,11 @@ function countdownNodes(remain) {
     span.textContent = unit;
     nodes.push(b, span);
   };
-  if (days > 0) {
-    push(days, '天');
-    push(hours, '时');
-    push(minutes, '分');
-  } else {
-    push(hours, '时');
-    push(minutes, '分');
-    push(secs, '秒');
-  }
+  // 精确到秒：天/时/分/秒都显示，每秒刷新
+  if (days > 0) push(days, '天');
+  push(hours, '时');
+  push(minutes, '分');
+  push(secs, '秒');
   return nodes;
 }
 
@@ -1320,13 +1323,8 @@ function tickClock() {
   if (isLit()) return;
   const lightAt = S.lightAt || DEFAULT_LIGHT_AT;
   const remain = lightAt - serverNow();
-  if (S.reveal !== 'idle') {
-    setText(el.topbarPhase, '正在点亮…');
-    updateCountdown(0);
-  } else {
-    setText(el.topbarPhase, `距点亮 ${shortCountdown(remain)}`);
-    updateCountdown(remain);
-  }
+  // 右上角顶栏不再显示倒计时（保持静态「2026 · 平安夜」），只更新左下 hero 倒计时
+  updateCountdown(S.reveal !== 'idle' ? 0 : remain);
   if (remain <= 0 && !S.lightTriggered) {
     S.lightTriggered = true;
     enterLightMode();
@@ -1347,7 +1345,8 @@ function scheduleReveal({ initial }) {
     S.reveal = 'done';
     el.body.classList.remove('is-revealing');
     if (el.reveal) el.reveal.hidden = true;
-    openWall();
+    // 不再自动打开祝福墙：点亮动画结束后停留在树页
+    updateOrbitHint();
   });
 }
 
@@ -1397,36 +1396,12 @@ async function runReveal({ initial, seq }) {
   S.reveal = 'running';
   el.body.classList.add('is-revealing');
   if (el.hostBar) el.hostBar.hidden = true;
+  hideOrnamentLabels();
 
-  if (el.reveal) el.reveal.hidden = false;
-  if (el.reveal) el.reveal.classList.remove('is-out');
-  setText(el.revealDate, lightLabel(true));
-  setText(el.revealTitle, '点亮');
-  setText(el.revealSub, initial ? '所有的祝福，一起亮了' : '树亮了。所有封存的祝福，在这一刻打开。');
-  if (el.revealWitness) {
-    el.revealWitness.hidden = true;
-    el.revealWitness.textContent = '';
-  }
+  // 见证序号只用于祝福墙副标题，不再有揭幕弹层展示
+  postWitness();
 
-  const witnessPromise = postWitness();
   const duration = S.reducedMotion ? 1200 : initial ? 3000 : 9000;
-
-  let skipped = false;
-  let resolveSkip = null;
-  const skipPromise = new Promise((resolve) => {
-    resolveSkip = resolve;
-  });
-  const onSkip = () => {
-    skipped = true;
-    try {
-      if (S.scene) S.scene.setLitInstant();
-    } catch (err) {
-      /* ignore */
-    }
-    if (resolveSkip) resolveSkip();
-  };
-  if (el.btnSkipReveal) el.btnSkipReveal.addEventListener('click', onSkip, { once: true });
-
   let revealPromise = Promise.resolve();
   try {
     if (S.scene) revealPromise = S.scene.playReveal({ duration });
@@ -1434,34 +1409,10 @@ async function runReveal({ initial, seq }) {
     revealPromise = Promise.resolve();
   }
 
-  await Promise.race([revealPromise.catch(() => {}), skipPromise]);
+  await revealPromise.catch(() => {});
   if (seq !== S.routeSeq) return;
-
-  const witness = await Promise.race([witnessPromise, wait(1400)]);
-  if (seq !== S.routeSeq) return;
-  const ordinal = witness && Number.isFinite(Number(witness.ordinal)) ? Number(witness.ordinal) : 0;
-  const witnessed = witness && Number.isFinite(Number(witness.witnessed)) ? Number(witness.witnessed) : S.witnessed;
-  if (el.revealWitness) {
-    if (ordinal) {
-      let line = `你是第 ${ordinal} 个看到它亮起来的人`;
-      if (witnessed > ordinal) line += ` · 一共 ${witnessed} 人回来过`;
-      el.revealWitness.textContent = line;
-      el.revealWitness.hidden = false;
-    } else if (witnessed > 0) {
-      el.revealWitness.textContent = `已经有 ${witnessed} 个人看到它亮起来了`;
-      el.revealWitness.hidden = false;
-    }
-  }
-
-  if (!skipped) await wait(S.reducedMotion ? 0 : initial ? 900 : 1500);
-  else await wait(120);
-  if (seq !== S.routeSeq) return;
-
-  if (el.reveal) {
-    el.reveal.classList.add('is-out');
-    await wait(S.reducedMotion ? 40 : EASE_FALLBACK);
-    el.reveal.hidden = true;
-  }
+  // 动画结束后留一点余韵，再显示点亮态 UI
+  await wait(S.reducedMotion ? 120 : initial ? 350 : 700);
   if (seq !== S.routeSeq) return;
 
   S.phase = 'lit';
@@ -1477,6 +1428,7 @@ async function runReveal({ initial, seq }) {
     /* ignore */
   }
   updateOrbitHint();
+
   try {
     const state = await fetchTreeState(S.treeId);
     if (seq !== S.routeSeq) return;
@@ -1486,10 +1438,8 @@ async function runReveal({ initial, seq }) {
   }
   if (seq !== S.routeSeq) return;
   renderTreeChrome();
-  ['composer', 'result', 'info', 'share-modal', 'share-done'].forEach((name) => {
-    if (isOverlayOpen(name)) closeOverlay(name);
-  });
-  openWall();
+  updateOrbitHint();
+  // 注意：这里不 openWall —— 点亮后停在树页，用户点 CTA 才看祝福墙
 }
 
 /* ------------------------------------------------------------------ *
@@ -1505,6 +1455,10 @@ const OVERLAY_FOCUS = {
   'share-done': () => el.btnCopyShare,
   info: () => (el.info ? el.info.querySelector('.modal-close') : null),
   'share-modal': () => (el.shareModal ? el.shareModal.querySelector('.btn') : null),
+  'wish-card': () => {
+    const card = byId('wish-card');
+    return card ? card.querySelector('.modal-close') : null;
+  },
   wall: () => el.btnWallBack,
 };
 
@@ -1535,7 +1489,8 @@ function openOverlay(name) {
   }
   if (name === 'share-modal') el.body.classList.add('is-share-open');
 
-  // 打开墙/弹层时停掉树渲染（点亮后的 3D 环绕不再在背后空转）
+  // 打开墙/弹层时停掉树渲染（点亮后的 3D 环绕不再在背后空转），名字标签一并隐藏
+  hideOrnamentLabels();
   if (S.scene && typeof S.scene.pause === 'function') {
     try {
       S.scene.pause();
@@ -2398,8 +2353,198 @@ function scrollToWishCard(id) {
 
 function handleTreeOrnamentClick(id) {
   if (!isLit() || !id) return;
-  S.pendingFlashId = String(id);
-  scrollToWishCard(S.pendingFlashId);
+  // 点树上的挂饰 → 弹小卡片，不再打开祝福墙
+  openWishCard(id);
+}
+
+/* ------------------------------------------------------------------ *
+ * 点亮态：挂饰旁的名字标签 + 挂饰小卡片
+ * ------------------------------------------------------------------ */
+
+let ornamentLabelWrap = null;
+const ornamentLabelEls = [];
+
+function ensureOrnamentLabels() {
+  if (ornamentLabelWrap) return ornamentLabelWrap;
+  const wrap = document.createElement('div');
+  wrap.className = 'ornament-labels';
+  wrap.id = 'ornament-labels';
+  wrap.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(wrap);
+  ornamentLabelWrap = wrap;
+  return wrap;
+}
+
+function hideOrnamentLabels() {
+  if (ornamentLabelWrap) ornamentLabelWrap.hidden = true;
+}
+
+/** 点亮态：按 3D 投影给前排挂饰标名字，约 130ms 刷新一次 */
+function updateOrnamentLabels() {
+  const wrap = ensureOrnamentLabels();
+  const canShow =
+    S.route === 'tree' &&
+    isLit() &&
+    S.reveal === 'done' &&
+    S.scene &&
+    S.treeState &&
+    !S.overlayStack.length &&
+    !document.hidden &&
+    !el.body.classList.contains('is-revealing');
+  if (!canShow) {
+    wrap.hidden = true;
+    return;
+  }
+  const wishes = Array.isArray(S.treeState.wishes) ? S.treeState.wishes : [];
+  if (!wishes.length) {
+    wrap.hidden = true;
+    return;
+  }
+  const items = [];
+  for (const wish of wishes) {
+    if (!wish || wish.slot === undefined) continue;
+    // 匿名不挂标签：只标真实署名的祝福
+    const name = typeof wish.name === 'string' ? wish.name.trim() : '';
+    if (!name) continue;
+    let point = null;
+    let depth = 0;
+    try {
+      point = S.scene.getSlotPoint(wish.slot);
+      depth = typeof S.scene.getSlotDepth === 'function' ? S.scene.getSlotDepth(wish.slot) : 0;
+    } catch (err) {
+      continue;
+    }
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) continue;
+    if (!Number.isFinite(depth)) depth = 0;
+    if (point.x < -24 || point.x > window.innerWidth + 24 || point.y < -24 || point.y > window.innerHeight + 24) continue;
+    items.push({ wish, name, point, depth });
+  }
+  if (!items.length) {
+    wrap.hidden = true;
+    return;
+  }
+  // 相对深度：投影 z 的绝对值因设备而异（实测 0.95~0.99），不能拿绝对阈值过滤。
+  items.sort((a, b) => a.depth - b.depth);
+  // 最多 11 个；按 ~78×26px 的屏幕分格做简单防重叠，同一格只留一个
+  const MAX_LABELS = 11;
+  const CELL_W = 78;
+  const CELL_H = 26;
+  const occupied = new Set();
+  const chosen = [];
+  for (const item of items) {
+    if (chosen.length >= MAX_LABELS) break;
+    const left = Math.max(8, Math.min(window.innerWidth - 140, item.point.x + 10));
+    const topPx = Math.max(8, Math.min(window.innerHeight - 26, item.point.y - 16));
+    const cell = `${Math.round(left / CELL_W)}:${Math.round(topPx / CELL_H)}`;
+    if (occupied.has(cell)) continue;
+    occupied.add(cell);
+    chosen.push({ item, left, topPx });
+  }
+  wrap.hidden = !chosen.length;
+  if (!chosen.length) return;
+
+  let minDepth = Infinity;
+  let maxDepth = -Infinity;
+  for (const entry of chosen) {
+    if (entry.item.depth < minDepth) minDepth = entry.item.depth;
+    if (entry.item.depth > maxDepth) maxDepth = entry.item.depth;
+  }
+  const depthSpan = maxDepth - minDepth;
+
+  while (ornamentLabelEls.length < chosen.length) {
+    const span = document.createElement('span');
+    span.className = 'ornament-label';
+    ornamentLabelWrap.appendChild(span);
+    ornamentLabelEls.push(span);
+  }
+  for (let i = 0; i < ornamentLabelEls.length; i++) {
+    const node = ornamentLabelEls[i];
+    if (i >= chosen.length) {
+      node.hidden = true;
+      continue;
+    }
+    const { item, left, topPx } = chosen[i];
+    node.hidden = false;
+    if (node.textContent !== item.name) node.textContent = item.name;
+    node.style.left = `${left.toFixed(1)}px`;
+    node.style.top = `${topPx.toFixed(1)}px`;
+    // 透明度按本帧深度 min/max 相对映射：越靠前越亮
+    const t = depthSpan > 1e-6 ? (item.depth - minDepth) / depthSpan : 0;
+    node.style.opacity = Math.max(0.42, 0.92 - t * 0.5).toFixed(2);
+  }
+}
+
+let wishCardDom = null;
+
+function ensureWishCard() {
+  if (wishCardDom) return wishCardDom;
+  const wrap = document.createElement('div');
+  wrap.className = 'modal modal--wish';
+  wrap.id = 'wish-card';
+  wrap.hidden = true;
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-backdrop';
+  backdrop.setAttribute('data-close', 'wish-card');
+  wrap.appendChild(backdrop);
+  const panel = document.createElement('div');
+  panel.className = 'modal-panel wish-card-panel';
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('aria-modal', 'true');
+  panel.setAttribute('aria-labelledby', 'wish-pop-name');
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'modal-close';
+  close.setAttribute('data-close', 'wish-card');
+  close.setAttribute('aria-label', '关闭');
+  close.textContent = '×';
+  panel.appendChild(close);
+  const iconWrap = document.createElement('div');
+  iconWrap.className = 'wish-card-icon';
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  canvas.setAttribute('aria-hidden', 'true');
+  iconWrap.appendChild(canvas);
+  panel.appendChild(iconWrap);
+  const name = document.createElement('p');
+  name.className = 'wish-card-name';
+  name.id = 'wish-pop-name';
+  panel.appendChild(name);
+  const text = document.createElement('p');
+  text.className = 'wish-card-text';
+  text.id = 'wish-pop-text';
+  panel.appendChild(text);
+  const date = document.createElement('p');
+  date.className = 'wish-card-date';
+  date.id = 'wish-pop-date';
+  panel.appendChild(date);
+  wrap.appendChild(panel);
+  document.body.appendChild(wrap);
+  wishCardDom = { wrap, canvas, name, text, date };
+  return wishCardDom;
+}
+
+/** 点树上挂饰 / QA 钩子：打开一条祝福的小卡片（点亮前只允许本人的） */
+function openWishCard(id) {
+  if (!isTreePage() || !S.treeState) return;
+  const key = String(id || '');
+  const state = S.treeState;
+  const lit = isLit();
+  const pool = lit ? Array.isArray(state.wishes) ? state.wishes : [] : state.mine;
+  const wish = (pool || []).find((o) => String(o && o.id) === key);
+  if (!wish) {
+    if (!lit) return; // 点亮前看不到别人的，静默
+    toast('这条祝福暂时看不到');
+    return;
+  }
+  if (!lit && !(state.mine || []).some((o) => String(o && o.id) === key)) return;
+  const card = ensureWishCard();
+  setText(card.name, wish.name && String(wish.name).trim() ? String(wish.name).trim() : '匿名');
+  setText(card.text, String(wish.wish || ''));
+  setText(card.date, dayLabel(wish.at));
+  drawOrnament(card.canvas, wish.shape, wish.color, { mode: lit ? 'lit' : 'dark' });
+  hideOrnamentLabels();
+  if (!isOverlayOpen('wish-card')) openOverlay('wish-card');
 }
 
 /* ------------------------------------------------------------------ *
@@ -2538,10 +2683,6 @@ function bindEvents() {
 
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
-      if (S.reveal === 'running' && el.btnSkipReveal) {
-        el.btnSkipReveal.click();
-        return;
-      }
       const top = topOverlay();
       if (top) {
         event.preventDefault();
@@ -2601,12 +2742,15 @@ function init() {
     navigate,
     openWall,
     openComposer,
+    openWishCard,
     refresh: () => renderRoute(),
     copyText,
   };
 
   buildPickers();
   bindEvents();
+  // 3D 环绕下挂饰名字标签跟着投影走
+  setInterval(updateOrnamentLabels, 130);
 
   S.clockTimer = setInterval(tickClock, CLOCK_TICK);
   tickClock();

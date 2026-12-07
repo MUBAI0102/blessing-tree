@@ -5,3 +5,5 @@
 node_modules/
 *.log
 .DS_Store
+
+.edge-profile-qa/

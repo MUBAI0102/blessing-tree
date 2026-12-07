@@ -845,6 +845,14 @@ export class TreeScene {
     return { x: q.x, y: q.y };
   }
 
+  /** 挂饰 slot 的投影深度（NDC z，越小越靠前），用于名字标签的前后遮挡判断 */
+  getSlotDepth(slot) {
+    if (!this.world) return 0;
+    const p = this._slotLocal(Number(slot) || 0);
+    const q = this.world.project(p.x, p.y, p.z);
+    return q.z;
+  }
+
   /* ================================================================
    * 点亮后的手写字 "Merry Christmas"（覆盖层，不参与 WebGL 拾取）
    * ================================================================ */

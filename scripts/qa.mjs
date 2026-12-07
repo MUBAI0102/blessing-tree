@@ -83,15 +83,15 @@ const SHOT_DESCRIPTIONS = {
   'qa-09-treeB-owner-mobile.png': '朋友种下的第二棵树（owner 视角）',
   'qa-10-wall-growing-mobile.png': '点亮前祝福墙（本人可读 / 他人锁定）',
   'qa-11-legacy-mobile.png': '旧 v1 数据迁移后的 /t/legacy',
-  'qa-12-reveal-mobile.png': '点亮揭幕（缩短版）',
+  'qa-12-reveal-mobile.png': '点亮中（无弹窗、无遮罩，树逐渐亮起）',
   'qa-13-wall-lit-mobile.png': '点亮后祝福墙（全量可读）',
-  'qa-14-treeB-lit-mobile.png': '第二棵树点亮后（数据隔离 + 各自全量）',
-  'qa-15-lit-desktop.png': '点亮后 3D 环绕（桌面 1280×800）',
+  'qa-14-treeB-lit-mobile.png': '第二棵树点亮后：名字标签（不自动开墙）',
+  'qa-15-lit-desktop.png': '点亮后 3D 环绕 + 名字标签（桌面 1280×800）',
   'qa-16-share-card-mobile.png': '朋友挂完祝福后的「保存我的祝福卡」（1080×1440）',
   'qa-17-slot-uniform-mobile.png': '80 条祝福均匀散布在全树（固定种子洗牌，不堆顶/不贴边）',
   'qa-18-full-reveal-mobile.png': '完整版揭幕进行中：大五角星螺旋升到树腰/树顶（9s）',
-  'qa-19-treeA-3d-lit-mobile.png': '树 A 点亮后 3D 环绕（主题 A，拖动旋转提示）',
-  'qa-20-themeB-3d-lit-mobile.png': '第二套主题的 3D 点亮树（与树 A 配色不同）',
+  'qa-19-treeA-3d-lit-mobile.png': '树 A 点亮后 3D 环绕：名字标签 + 拖动旋转提示',
+  'qa-20-themeB-3d-lit-mobile.png': '第二套主题的 3D 点亮树（名字标签 + 与树 A 不同配色）',
 };
 
 /* ------------------------------------------------------------------ *
@@ -460,10 +460,10 @@ async function expectNoHorizontalScroll(label) {
   return ok;
 }
 
-/** 导航前注入时间线探针，稳定测量「缩短版揭幕」时长（不受截图阻塞影响） */
+/** 导航前注入时间线探针：揭幕开始/结束（body class）、#reveal 是否始终隐藏、是否自动开墙 */
 async function installTimelineProbe() {
   const source = String.raw`(() => {
-    const mark = { readyAt: performance.now(), revealAt: null, wallAt: null, witnessAt: null, witnessText: '', bodyAtReveal: '', bodyAtWall: '', visibility: [], hiddenSeen: false };
+    const mark = { readyAt: performance.now(), revealAt: null, litAt: null, wallAt: null, revealShown: false, hiddenSeen: false, visibility: [] };
     window.__qaTimeline = mark;
     const noteVisibility = () => {
       const state = document.visibilityState;
@@ -471,34 +471,28 @@ async function installTimelineProbe() {
       if (state === 'hidden') mark.hiddenSeen = true;
     };
     document.addEventListener('visibilitychange', noteVisibility);
+    const noteRevealElement = () => {
+      const reveal = document.getElementById('reveal');
+      if (reveal && !reveal.hidden) mark.revealShown = true;
+    };
     const recordWall = (wall) => {
-      if (wall && !wall.hidden && mark.wallAt === null) {
-        mark.wallAt = performance.now();
-        mark.bodyAtWall = document.body ? document.body.className : '';
-      }
+      if (wall && !wall.hidden && mark.wallAt === null) mark.wallAt = performance.now();
+    };
+    const noteBody = () => {
+      const body = document.body;
+      if (!body) return;
+      const cls = body.className;
+      if (cls.includes('is-revealing') && mark.revealAt === null) mark.revealAt = performance.now();
+      if (cls.includes('is-lit') && mark.litAt === null) mark.litAt = performance.now();
     };
     const tick = () => {
       try {
-        const reveal = document.getElementById('reveal');
-        const witness = document.getElementById('reveal-witness');
+        noteBody();
+        noteRevealElement();
         const wall = document.getElementById('wall');
-        if (reveal && !reveal.hidden && mark.revealAt === null) {
-          mark.revealAt = performance.now();
-          mark.bodyAtReveal = document.body ? document.body.className : '';
-        }
-        if (witness && !witness.hidden && mark.witnessAt === null) {
-          mark.witnessAt = performance.now();
-          mark.witnessText = (witness.textContent || '').trim();
-        }
-        if (wall) {
-          if (!mark.wallObserved) {
-            mark.wallObserved = true;
-            new MutationObserver(() => recordWall(wall)).observe(wall, { attributes: true, attributeFilter: ['hidden'] });
-          }
-          recordWall(wall);
-        }
+        if (wall) recordWall(wall);
       } catch (error) { /* ignore */ }
-      if (mark.wallAt === null) setTimeout(tick, 25);
+      if (mark.litAt === null) setTimeout(tick, 25);
     };
     tick();
   })();`;
@@ -637,6 +631,7 @@ async function readSceneInfo() {
       orbitPaused: Boolean(s.orbit && s.orbit.paused),
       orbitYaw: s.orbit ? Number(s.orbit.yaw) : null,
       revealShort: s.reveal ? Boolean(s.reveal.short) : null,
+      revealDuration: s.reveal ? Number(s.reveal.duration) : null,
       hasReveal: Boolean(s.reveal),
     };
   })()`);
@@ -679,6 +674,71 @@ async function readGreeting() {
       opacity,
       width: canvas ? canvas.width : 0,
       height: canvas ? canvas.height : 0,
+    };
+  })()`);
+}
+
+/** 读取树页头部/倒计时/揭幕层/祝福墙状态 */
+async function readChrome() {
+  return evaluate(String.raw`(() => {
+    const q = (id) => document.getElementById(id);
+    const text = (id) => ((q(id) && q(id).textContent) || '').trim();
+    return {
+      heroSub: text('hero-sub'),
+      heroNote: { hidden: q('hero-note') ? Boolean(q('hero-note').hidden) : null, text: text('hero-note') },
+      heroCountdown: { hidden: q('hero-countdown') ? Boolean(q('hero-countdown').hidden) : null, text: text('hero-countdown') },
+      topbar: text('topbar-phase'),
+      revealHidden: q('reveal') ? Boolean(q('reveal').hidden) : null,
+      skipHidden: q('btn-skip-reveal') ? Boolean(q('btn-skip-reveal').hidden) : null,
+      skipVisible: (() => {
+        const node = q('btn-skip-reveal');
+        if (!node) return null;
+        return Boolean(!node.hidden && node.offsetParent !== null && getComputedStyle(node).display !== 'none');
+      })(),
+      wallHidden: q('wall') ? Boolean(q('wall').hidden) : null,
+      isRevealing: document.body.classList.contains('is-revealing'),
+      isLit: document.body.classList.contains('is-lit'),
+    };
+  })()`);
+}
+
+/** 读取点亮态挂饰名字标签 */
+async function readLabels() {
+  return evaluate(String.raw`(() => {
+    const wrap = document.getElementById('ornament-labels');
+    const nodes = Array.from(document.querySelectorAll('.ornament-label')).filter((node) => !node.hidden);
+    const labels = nodes.map((node) => {
+      const rect = node.getBoundingClientRect();
+      return {
+        text: (node.textContent || '').trim(),
+        left: Math.round(rect.left),
+        top: Math.round(rect.top),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+        opacity: Number(getComputedStyle(node).opacity || 1),
+      };
+    });
+    return { exists: Boolean(wrap), hidden: wrap ? Boolean(wrap.hidden) : null, count: labels.length, labels };
+  })()`);
+}
+
+/** 读取挂饰小卡片状态 */
+async function readWishCard() {
+  return evaluate(String.raw`(() => {
+    const card = document.getElementById('wish-card');
+    const visible = Boolean(card && !card.hidden);
+    const text = (id) => {
+      const node = document.getElementById(id);
+      return node ? (node.textContent || '').trim() : '';
+    };
+    return {
+      exists: Boolean(card),
+      visible,
+      name: visible ? text('wish-pop-name') : '',
+      text: visible ? text('wish-pop-text') : '',
+      date: visible ? text('wish-pop-date') : '',
+      visibleCount: document.querySelectorAll('#wish-card:not([hidden])').length,
+      wallHidden: document.getElementById('wall') ? Boolean(document.getElementById('wall').hidden) : null,
     };
   })()`);
 }
@@ -793,6 +853,30 @@ async function phasePlantTree() {
   expect('树页标题含「小粉的圣诞树」', /小粉的圣诞树/.test(treeTitleOf(ownerView)), treeTitleOf(ownerView));
   expect('树页 CTA「挂一个祝福」', /挂一个祝福/.test(ownerView.hang), ownerView.hang);
   expect('树页总数 = 0', ownerView.total === '0', ownerView.total);
+  const growingChrome = await readChrome();
+  expect(
+    '左下 hero 倒计时精确到秒（含「秒」）',
+    growingChrome.heroCountdown.hidden === false && /秒/.test(growingChrome.heroCountdown.text),
+    growingChrome.heroCountdown
+  );
+  await sleep(1200);
+  const growingChrome2 = await readChrome();
+  expect(
+    '倒计时每秒在走（1.2s 后文本变化）',
+    growingChrome2.heroCountdown.text !== growingChrome.heroCountdown.text,
+    { before: growingChrome.heroCountdown.text, after: growingChrome2.heroCountdown.text }
+  );
+  expect(
+    '右上角 growing 恒为「2026 · 平安夜」且不含「距点亮」',
+    growingChrome2.topbar === '2026 · 平安夜' && !/距点亮/.test(growingChrome2.topbar),
+    growingChrome2.topbar
+  );
+  expect('growing hero 副标题不以句号结尾', !/[。]$/.test(growingChrome2.heroSub), growingChrome2.heroSub);
+  if (!growingChrome2.heroNote.hidden) {
+    expect('growing 可见 hero-note 不以句号结尾', !/[。]$/.test(growingChrome2.heroNote.text), growingChrome2.heroNote);
+  }
+  const growingLabels = await readLabels();
+  expect('growing 时名字标签隐藏', growingLabels.exists === false || growingLabels.hidden === true, growingLabels);
   await expectNoHorizontalScroll('自己的树页（390×844）');
   await shot('qa-04-tree-owner-mobile.png');
 
@@ -1054,6 +1138,29 @@ async function phaseIsolation(treeAId, treeBId, owner, friend) {
   await evaluate(String.raw`document.getElementById('btn-wall-back').click(), true`);
   await waitForExpr(String.raw`document.getElementById('wall').hidden`, { timeout: 8000, label: '关闭树主祝福墙' });
 
+  // 点亮前点别人的挂饰：不应弹小卡片（保持隐私），墙也不能被带开
+  const privacyWish = crowd[0]?.ornament;
+  must(privacyWish && privacyWish.slot !== undefined, '拿到一条别人的挂饰 slot 用于隐私点击', privacyWish);
+  const privacyClick = await evaluate(String.raw`(() => {
+    const scene = window.__treeScene;
+    if (!scene || typeof scene.getSlotPoint !== 'function') return { ok: false };
+    const point = scene.getSlotPoint(${Number(privacyWish.slot) || 0});
+    if (!point) return { ok: false };
+    const canvas = document.getElementById('tree-canvas');
+    canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: point.x, clientY: point.y }));
+    return { ok: true, point };
+  })()`);
+  must(privacyClick.ok, '点亮前可用 getSlotPoint 计算别人的挂饰坐标', privacyClick);
+  await sleep(400);
+  const privacyState = await evaluate(String.raw`(() => {
+    const card = document.getElementById('wish-card');
+    return {
+      cardVisible: Boolean(card && !card.hidden),
+      wallHidden: document.getElementById('wall') ? Boolean(document.getElementById('wall').hidden) : null,
+    };
+  })()`);
+  expect('点亮前点别人的挂饰不弹小卡片、不开墙（隐私）', privacyState.cardVisible === false && privacyState.wallHidden === true, privacyState);
+
   return { crowd };
 }
 
@@ -1132,6 +1239,11 @@ async function phaseFullRevealScreenshot(treeAId) {
   });
   const startInfo = await readSceneInfo();
   expect('完整版揭幕 reveal.short === false', startInfo.revealShort === false, startInfo);
+  expect(
+    `完整版揭幕时长为 9s 档（${Math.round(startInfo.revealDuration || 0)}ms）`,
+    Number.isFinite(startInfo.revealDuration) && startInfo.revealDuration >= 8000 && startInfo.revealDuration <= 10000,
+    startInfo
+  );
   expect('完整版揭幕进行中（mode 仍为 dark）', startInfo.mode === 'dark', startInfo.mode);
   // 9s 时间线：~1.4s 入场 → ~2.35s 飞到树脚 → 2.35~6.6s 螺旋上升 → ~7.4s 爆闪
   // 约 5.2s 时大星在树腰偏上，适合截「大星飞向树顶」
@@ -1392,73 +1504,110 @@ async function phaseLit(treeAId, treeBId, extraTreeId, treeAVisual) {
   expect('点亮后 witness → 200 且返回 ordinal', w1.status === 200 && Number(w1.json?.ordinal) >= 1, w1.json);
   expect('同一 cid 再次 witness 去重（ordinal 不变）', w2.status === 200 && w2.json?.ordinal === w1.json?.ordinal, { first: w1.json, second: w2.json });
 
-  phase('B2 · 点亮后树 A 页面：缩短版揭幕 → 自动开墙 → 全量可读');
+  phase('B2 · 点亮后树 A 页面：无弹窗揭幕 → 不自动开墙 → 名字标签 / 挂饰小卡片');
   await installTimelineProbe();
   await setViewport(390, 844, 2, true);
   await clearIdentity();
   await navigate(`${BASE}/t/${treeAId}`);
-  await waitForExpr(String.raw`!document.getElementById('reveal').hidden`, { timeout: 25000, interval: 60, label: '树 A 揭幕层出现' });
-  const reveal = await evaluate(String.raw`(() => ({
-    sub: (document.getElementById('reveal-sub')?.textContent || '').trim(),
-    title: (document.getElementById('reveal-title')?.textContent || '').trim(),
-    bodyRevealing: document.body.classList.contains('is-revealing'),
-  }))()`);
-  expect('揭幕标题为「点亮」', reveal.title === '点亮', reveal.title);
-  expect('首屏点亮显示「所有的祝福，一起亮了」', reveal.sub.includes('所有的祝福，一起亮了'), reveal.sub);
-  expect('揭幕时 body.is-revealing', reveal.bodyRevealing);
+  await waitForExpr(String.raw`Boolean(document.body && document.body.classList.contains('is-revealing'))`, {
+    timeout: 25000,
+    interval: 50,
+    label: '树 A 进入揭幕（body.is-revealing）',
+  });
+  const revealWallStart = Date.now();
+  const revealChrome = await readChrome();
+  expect('点亮过程 #reveal 始终 hidden（无揭幕弹窗）', revealChrome.revealHidden === true, revealChrome);
+  expect('点亮过程 body.is-revealing', revealChrome.isRevealing === true, revealChrome);
+  expect('点亮过程祝福墙不弹出', revealChrome.wallHidden === true, revealChrome);
+  const revealLabelsHidden = await readLabels();
+  expect('揭幕中名字标签隐藏', revealLabelsHidden.exists === false || revealLabelsHidden.hidden === true, revealLabelsHidden);
   await waitForExpr(String.raw`Boolean(window.__treeScene && window.__treeScene.reveal)`, { timeout: 5000, label: '点亮页揭幕已在 scene 中开始' });
   const revealScene = await readSceneInfo();
   expect('首次加载点亮页揭幕为短版（reveal.short=true）', revealScene.revealShort === true, revealScene);
+  expect(
+    `短版揭幕时长为 3s 档（${Math.round(revealScene.revealDuration || 0)}ms）`,
+    Number.isFinite(revealScene.revealDuration) && revealScene.revealDuration >= 2400 && revealScene.revealDuration <= 4200,
+    revealScene
+  );
   await shot('qa-12-reveal-mobile.png');
-  await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 20000, label: '揭幕后自动打开祝福墙' });
-  const orbitOnWall = await readSceneInfo();
-  expect('点亮后 3D 环绕已开启（orbit.enabled=true）', orbitOnWall.orbitEnabled === true, orbitOnWall);
-  expect('打开祝福墙时 3D 环绕暂停（orbit.paused=true）', orbitOnWall.orbitPaused === true, orbitOnWall);
-  const greetWall = await readGreeting();
-  expect('打开祝福墙后 Merry Christmas 隐藏（opacity=0）', greetWall.canvas && Number(greetWall.opacity) < 0.01, greetWall);
-  await waitForExpr(String.raw`Boolean(window.__qaTimeline) && window.__qaTimeline.wallAt !== null`, { timeout: 2500, interval: 50, label: '时间线记录开墙时刻' }).catch(() => {});
+  await waitForExpr(String.raw`!document.body.classList.contains('is-revealing') && document.body.classList.contains('is-lit')`, {
+    timeout: 25000,
+    label: '揭幕结束进入点亮态',
+  });
+  await sleep(700);
+  const revealWallElapsed = Date.now() - revealWallStart;
+  const litChrome = await readChrome();
+  expect('揭幕结束 #reveal 仍 hidden（不弹窗）', litChrome.revealHidden === true, litChrome);
+  expect('点亮后不自动打开祝福墙（#wall 仍 hidden）', litChrome.wallHidden === true, litChrome);
+  expect('点亮后 hero 倒计时隐藏', litChrome.heroCountdown.hidden === true, litChrome.heroCountdown);
+  expect('点亮后 topbar 为「已点亮 · 6 个祝福」', /已点亮/.test(litChrome.topbar) && /6\s*个祝福/.test(litChrome.topbar), litChrome.topbar);
+  expect('点亮后 hero 副标题不以句号结尾', !/[。]$/.test(litChrome.heroSub), litChrome.heroSub);
+  expect('点亮后 body.is-lit', litChrome.isLit === true, litChrome);
   const timeline = await evaluate(String.raw`(() => {
     const data = window.__qaTimeline || {};
     return {
-      elapsed: data.wallAt === null || data.revealAt === null ? null : data.wallAt - data.revealAt,
+      revealAt: data.revealAt,
+      litAt: data.litAt,
+      wallAt: data.wallAt,
+      revealShown: Boolean(data.revealShown),
       hiddenSeen: Boolean(data.hiddenSeen),
     };
   })()`);
   expect(
-    `揭幕为缩短版并自动开墙（${Math.round(timeline.elapsed)}ms）`,
-    Number.isFinite(timeline.elapsed) && timeline.elapsed < 8000 && timeline.elapsed >= 1800,
-    timeline
+    `短版揭幕实际耗时在合理区间（${Math.round(revealWallElapsed)}ms）`,
+    revealWallElapsed >= 1800 && revealWallElapsed <= 8000,
+    { elapsed: revealWallElapsed, timeline }
   );
+  expect('点亮全过程 #reveal 从未显示', timeline.revealShown === false, timeline);
+  expect('揭幕结束没有自动开墙', timeline.wallAt === null, timeline);
   expect('揭幕期间无后台节流', timeline.hiddenSeen === false, timeline);
-  await waitForExpr(String.raw`document.querySelectorAll('#wall-grid .wish-card:not(.is-skeleton)').length >= 6`, { timeout: 15000, label: '点亮后树 A 墙 6 张卡片' });
-  await sleep(500);
-  const litWall = await evaluate(String.raw`(() => {
-    const cards = Array.from(document.querySelectorAll('#wall-grid .wish-card'));
-    return {
-      count: cards.length,
-      lockedCount: cards.filter((card) => card.classList.contains('is-locked')).length,
-      emptyTexts: cards.filter((card) => !(card.querySelector('.wish-text')?.textContent || '').trim()).length,
-      gridText: document.getElementById('wall-grid').textContent || '',
-      title: (document.getElementById('wall-title')?.textContent || '').trim(),
-      countText: (document.getElementById('wall-count')?.textContent || '').trim(),
-    };
-  })()`);
-  expect('点亮后树 A 墙：6 张卡片、无锁定、无空文本', litWall.count === 6 && litWall.lockedCount === 0 && litWall.emptyTexts === 0, litWall);
-  expect('点亮后墙标题「所有的祝福都亮了」', /所有的祝福都亮了/.test(litWall.title), litWall.title);
-  expect('点亮后墙计数「6 个祝福 · 全部打开」', /6\s*个祝福/.test(litWall.countText) && /全部打开/.test(litWall.countText), litWall.countText);
-  expect('点亮后墙含全部祝福文本（不含已删除那条）', [...CROWD_WISHES.filter((_, i) => i !== 2), FRIEND_WISH].every((wish) => litWall.gridText.includes(wish)));
-  await expectNoHorizontalScroll('树 A 点亮后（390×844）');
-  await shot('qa-13-wall-lit-mobile.png');
 
-  // 关闭墙 → 3D 环绕恢复 + 「拖动旋转 · 双击回正」提示 + 拖动/双击交互
-  await evaluate(String.raw`document.getElementById('btn-wall-back').click(), true`);
-  await waitForExpr(String.raw`document.getElementById('wall').hidden`, { timeout: 8000, label: '关闭树 A 祝福墙' });
-  await sleep(500);
-  const orbitResumed = await readSceneInfo();
-  expect('关闭祝福墙后 3D 环绕恢复（orbit.paused=false）', orbitResumed.orbitPaused === false, orbitResumed);
-  expect('关闭祝福墙后 3D 环绕仍开启', orbitResumed.orbitEnabled === true, orbitResumed);
-  const hintA = await readOrbitHint();
-  expect('3D 环绕提示可见且文案为「拖动旋转 · 双击回正」', hintA.exists && hintA.visible && /拖动旋转/.test(hintA.text) && /双击回正/.test(hintA.text), hintA);
+  // 点亮态：挂饰名字标签
+  await waitForExpr(
+    String.raw`(() => { const w = document.getElementById('ornament-labels'); return w && !w.hidden && document.querySelectorAll('.ornament-label:not([hidden])').length > 0; })()`,
+    { timeout: 8000, interval: 120, label: '点亮后出现挂饰名字标签' }
+  );
+  const labels = await readLabels();
+  expect('名字标签数量在 1..11 之间', labels.count >= 1 && labels.count <= 11, labels.count);
+  expect('名字标签没有「匿名」', labels.labels.every((item) => item.text && item.text !== '匿名'), labels.labels.map((item) => item.text));
+  const labelNear = await evaluate(String.raw`(() => {
+    const wishes = ${JSON.stringify(
+      (anonA.json?.wishes || []).filter((w) => w.name && String(w.name).trim()).map((w) => ({ slot: w.slot, name: w.name }))
+    )};
+    const scene = window.__treeScene;
+    const nodes = Array.from(document.querySelectorAll('.ornament-label')).filter((node) => !node.hidden);
+    return nodes.map((node) => {
+      const rect = node.getBoundingClientRect();
+      let best = Infinity;
+      for (const wish of wishes) {
+        const point = scene && typeof scene.getSlotPoint === 'function' ? scene.getSlotPoint(wish.slot) : null;
+        if (!point) continue;
+        const distance = Math.hypot(rect.left - point.x, rect.top - point.y);
+        if (distance < best) best = distance;
+      }
+      return { text: (node.textContent || '').trim(), nearest: Number.isFinite(best) ? Math.round(best) : null };
+    });
+  })()`);
+  expect(
+    '名字标签位于挂饰附近（最近挂饰 <80px）',
+    labelNear.length > 0 && labelNear.every((item) => item.nearest !== null && item.nearest < 80),
+    labelNear
+  );
+  const labelOverlaps = [];
+  for (let i = 0; i < labels.labels.length; i += 1) {
+    for (let j = i + 1; j < labels.labels.length; j += 1) {
+      const a = labels.labels[i];
+      const b = labels.labels[j];
+      const overlapW = Math.max(0, Math.min(a.left + a.width, b.left + b.width) - Math.max(a.left, b.left));
+      const overlapH = Math.max(0, Math.min(a.top + a.height, b.top + b.height) - Math.max(a.top, b.top));
+      const overlapArea = overlapW * overlapH;
+      if (!overlapArea) continue;
+      const ratio = overlapArea / Math.max(1, Math.min(a.width * a.height, b.width * b.height));
+      if (ratio > 0.15) labelOverlaps.push({ a: a.text, b: b.text, overlapW, overlapH, ratio: Number(ratio.toFixed(2)) });
+    }
+  }
+  expect('名字标签无明显重叠（重叠面积 <15%）', labelOverlaps.length === 0, { overlaps: labelOverlaps, labels: labels.labels });
+
   await waitForExpr(String.raw`Boolean(window.__treeScene && window.__treeScene._greet) && window.__treeScene._greet.opacity > 0.5`, {
     timeout: 8000,
     interval: 100,
@@ -1489,14 +1638,138 @@ async function phaseLit(treeAId, treeBId, extraTreeId, treeAVisual) {
   const yawAfterDbl = (await readSceneInfo()).orbitYaw;
   expect('双击 canvas 后 orbit.yaw 回到 0', Math.abs(yawAfterDbl) < 0.08, { yaw: yawAfterDbl });
 
-  phase('B3 · 第二棵树点亮后：各自全量、数据隔离');
+  // 只有点 CTA 才打开祝福墙
+  await evaluate(String.raw`document.getElementById('btn-hang').click(), true`);
+  await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 12000, label: '点 CTA「看看所有人的祝福」打开墙' });
+  const orbitOnWall = await readSceneInfo();
+  expect('点 CTA 打开祝福墙后 3D 环绕暂停（orbit.paused=true）', orbitOnWall.orbitPaused === true, orbitOnWall);
+  const wallLabels = await readLabels();
+  expect('打开祝福墙时名字标签隐藏', wallLabels.exists === false || wallLabels.hidden === true, wallLabels);
+  const greetWall = await readGreeting();
+  expect('打开祝福墙后 Merry Christmas 隐藏（opacity=0）', greetWall.canvas && Number(greetWall.opacity) < 0.01, greetWall);
+  await waitForExpr(String.raw`document.querySelectorAll('#wall-grid .wish-card:not(.is-skeleton)').length >= 6`, { timeout: 15000, label: '点亮后树 A 墙 6 张卡片' });
+  await sleep(500);
+  const litWall = await evaluate(String.raw`(() => {
+    const cards = Array.from(document.querySelectorAll('#wall-grid .wish-card'));
+    return {
+      count: cards.length,
+      lockedCount: cards.filter((card) => card.classList.contains('is-locked')).length,
+      emptyTexts: cards.filter((card) => !(card.querySelector('.wish-text')?.textContent || '').trim()).length,
+      gridText: document.getElementById('wall-grid').textContent || '',
+      title: (document.getElementById('wall-title')?.textContent || '').trim(),
+      countText: (document.getElementById('wall-count')?.textContent || '').trim(),
+    };
+  })()`);
+  expect('点亮后树 A 墙：6 张卡片、无锁定、无空文本', litWall.count === 6 && litWall.lockedCount === 0 && litWall.emptyTexts === 0, litWall);
+  expect('点亮后墙标题「所有的祝福都亮了」', /所有的祝福都亮了/.test(litWall.title), litWall.title);
+  expect('点亮后墙计数「6 个祝福 · 全部打开」', /6\s*个祝福/.test(litWall.countText) && /全部打开/.test(litWall.countText), litWall.countText);
+  expect('点亮后墙含全部祝福文本（不含已删除那条）', [...CROWD_WISHES.filter((_, i) => i !== 2), FRIEND_WISH].every((wish) => litWall.gridText.includes(wish)));
+  await expectNoHorizontalScroll('树 A 点亮后（390×844）');
+  await shot('qa-13-wall-lit-mobile.png');
+
+  // 关墙 → 名字标签/Merry Christmas 恢复
+  await evaluate(String.raw`document.getElementById('btn-wall-back').click(), true`);
+  await waitForExpr(String.raw`document.getElementById('wall').hidden`, { timeout: 8000, label: '关闭树 A 祝福墙' });
+  await sleep(600);
+  const orbitResumed = await readSceneInfo();
+  expect('关闭祝福墙后 3D 环绕恢复（orbit.paused=false）', orbitResumed.orbitPaused === false, orbitResumed);
+  await waitForExpr(
+    String.raw`(() => { const w = document.getElementById('ornament-labels'); return w && !w.hidden && document.querySelectorAll('.ornament-label:not([hidden])').length > 0; })()`,
+    { timeout: 8000, interval: 120, label: '关墙后名字标签恢复' }
+  );
+  const hintA = await readOrbitHint();
+  expect('3D 环绕提示可见且文案为「拖动旋转 · 双击回正」', hintA.exists && hintA.visible && /拖动旋转/.test(hintA.text) && /双击回正/.test(hintA.text), hintA);
+
+  // 点挂饰 → 小卡片（不开墙）
+  const cardTarget = (anonA.json?.wishes || []).find((w) => w.name && String(w.name).trim());
+  must(cardTarget && cardTarget.id, '树 A 有一条带署名的祝福用于小卡片', cardTarget);
+  const cardClick = await evaluate(String.raw`(() => {
+    const scene = window.__treeScene;
+    if (!scene || typeof scene.getSlotPoint !== 'function') return { ok: false, reason: 'no scene' };
+    const point = scene.getSlotPoint(${Number(cardTarget.slot) || 0});
+    if (!point) return { ok: false, reason: 'no point' };
+    const canvas = document.getElementById('tree-canvas');
+    canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: point.x, clientY: point.y }));
+    return { ok: true, point };
+  })()`);
+  must(cardClick.ok, '3D 环绕下用 getSlotPoint 点击挂饰', cardClick);
+  await waitForExpr(String.raw`Boolean(document.getElementById('wish-card') && !document.getElementById('wish-card').hidden)`, {
+    timeout: 10000,
+    label: '点挂饰后出现小卡片 #wish-card',
+  });
+  const card = await readWishCard();
+  expect('点挂饰弹小卡片且祝福墙保持 hidden', card.visible === true && card.wallHidden === true, card);
+  expect('小卡片名字与祝福一致', card.name === cardTarget.name.trim() && card.text === cardTarget.wish, card);
+  expect('小卡片日期有内容', Boolean(card.date), card.date);
+  expect('同一时刻只有一个小卡片', card.visibleCount === 1, card.visibleCount);
+  const labelsWhileCard = await readLabels();
+  expect('小卡片打开时名字标签隐藏', labelsWhileCard.hidden === true, labelsWhileCard);
+  await evaluate(String.raw`(() => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    return true;
+  })()`);
+  await waitForExpr(String.raw`Boolean(document.getElementById('wish-card') && document.getElementById('wish-card').hidden)`, {
+    timeout: 8000,
+    label: 'Esc 关闭小卡片',
+  });
+  await waitForExpr(
+    String.raw`(() => { const w = document.getElementById('ornament-labels'); return w && !w.hidden && document.querySelectorAll('.ornament-label:not([hidden])').length > 0; })()`,
+    { timeout: 8000, interval: 120, label: '关闭小卡片后名字标签恢复' }
+  );
+  expect('Esc 关闭小卡片后名字标签恢复', (await readLabels()).hidden === false);
+
+  const hookType = await evaluate(String.raw`typeof (window.__appDebug && window.__appDebug.openWishCard)`);
+  expect('__appDebug.openWishCard 可用（QA 钩子）', hookType === 'function', hookType);
+  await evaluate(String.raw`window.__appDebug.openWishCard(${JSON.stringify(cardTarget.id)}), true`);
+  await waitForExpr(String.raw`Boolean(document.getElementById('wish-card') && !document.getElementById('wish-card').hidden)`, {
+    timeout: 8000,
+    label: 'QA 钩子打开小卡片',
+  });
+  const cardViaHook = await readWishCard();
+  expect('QA 钩子也能打开挂饰小卡片', cardViaHook.visible === true && cardViaHook.text === cardTarget.wish, cardViaHook);
+  await evaluate(String.raw`(() => {
+    const button = document.querySelector('#wish-card .modal-close');
+    if (button) button.click();
+    return true;
+  })()`);
+  await waitForExpr(String.raw`Boolean(document.getElementById('wish-card') && document.getElementById('wish-card').hidden)`, {
+    timeout: 8000,
+    label: '关闭按钮关闭小卡片',
+  });
+
+  phase('B3 · 第二棵树点亮后：各自全量、数据隔离 / 名字标签');
   await clearIdentity();
   await gotoTree(treeBId);
-  await waitForExpr(String.raw`!document.getElementById('reveal').hidden || !document.getElementById('wall').hidden`, { timeout: 25000, label: '树 B 点亮页加载' });
-  await sleep(300);
-  if (await evaluate(String.raw`!document.getElementById('reveal').hidden`)) {
-    await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 20000, label: '树 B 揭幕后自动开墙' });
-  }
+  await waitForExpr(String.raw`Boolean(document.body && document.body.classList.contains('is-revealing'))`, {
+    timeout: 25000,
+    interval: 50,
+    label: '树 B 进入揭幕',
+  });
+  const bRevealChrome = await readChrome();
+  expect('树 B 点亮过程无弹窗、无自动墙', bRevealChrome.revealHidden === true && bRevealChrome.wallHidden === true, bRevealChrome);
+  await waitForExpr(String.raw`!document.body.classList.contains('is-revealing') && document.body.classList.contains('is-lit')`, {
+    timeout: 25000,
+    label: '树 B 揭幕结束',
+  });
+  await sleep(700);
+  const bChrome = await readChrome();
+  expect('树 B 点亮后不自动开墙', bChrome.wallHidden === true, bChrome);
+  await waitForExpr(
+    String.raw`(() => { const w = document.getElementById('ornament-labels'); return w && !w.hidden && document.querySelectorAll('.ornament-label:not([hidden])').length > 0; })()`,
+    { timeout: 8000, interval: 120, label: '树 B 点亮后出现名字标签' }
+  );
+  const bLabels = await readLabels();
+  expect(
+    '树 B 名字标签 1..11 且非匿名',
+    bLabels.count >= 1 && bLabels.count <= 11 && bLabels.labels.every((item) => item.text && item.text !== '匿名'),
+    bLabels
+  );
+  await expectNoHorizontalScroll('树 B 点亮后（390×844）');
+  await shot('qa-14-treeB-lit-mobile.png');
+
+  // 树 B 墙：仍然只含自己的 2 条，不串树 A
+  await evaluate(String.raw`document.getElementById('btn-hang').click(), true`);
+  await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 12000, label: '树 B 点 CTA 打开墙' });
   await waitForExpr(String.raw`document.querySelectorAll('#wall-grid .wish-card:not(.is-skeleton)').length >= 2`, { timeout: 15000, label: '树 B 墙 2 张卡片' });
   await sleep(400);
   const litB = await evaluate(String.raw`(() => {
@@ -1508,10 +1781,6 @@ async function phaseLit(treeAId, treeBId, extraTreeId, treeAVisual) {
   })()`);
   expect('树 B 点亮后 2 张卡片、全量可读', litB.count === 2 && TREE_B_WISHES.every((wish) => litB.gridText.includes(wish)), litB);
   expect('树 B 不出现树 A 的祝福', [...CROWD_WISHES, FRIEND_WISH].every((wish) => !litB.gridText.includes(wish)));
-  await expectNoHorizontalScroll('树 B 点亮后（390×844）');
-  await shot('qa-14-treeB-lit-mobile.png');
-
-  // 树 B：关闭墙 → 3D 环绕恢复 → 第二套主题截图（与树 A 不同）
   await evaluate(String.raw`document.getElementById('btn-wall-back').click(), true`);
   await waitForExpr(String.raw`document.getElementById('wall').hidden`, { timeout: 8000, label: '关闭树 B 祝福墙' });
   await sleep(500);
@@ -1520,81 +1789,26 @@ async function phaseLit(treeAId, treeBId, extraTreeId, treeAVisual) {
   const hintB = await readOrbitHint();
   expect('树 B 3D 环绕提示可见', hintB.exists && hintB.visible, hintB);
 
-  // 3D 环绕下点树上的挂饰：按 getSlotPoint 的投影坐标点击 → 开墙 + 卡片 .is-flash
-  const treeBLit = await http(`/api/tree/${treeBId}`);
-  const targetWish = treeBLit.json?.wishes?.[0];
-  must(targetWish && targetWish.id, '树 B 点亮后能拿到一条祝福用于点击联动', treeBLit.json?.wishes?.length);
-  await evaluate(String.raw`(() => {
-    window.__qaFlash = { seen: false, id: null };
-    const grid = document.getElementById('wall-grid');
-    if (window.__qaFlashObserver) window.__qaFlashObserver.disconnect();
-    window.__qaFlashObserver = new MutationObserver((mutations) => {
-      for (const mutation of mutations) {
-        const node = mutation.target;
-        if (!node || !node.classList) continue;
-        if (node.classList.contains('is-flash')) {
-          window.__qaFlash.seen = true;
-          window.__qaFlash.id = node.dataset ? node.dataset.id || null : null;
-        }
-      }
-    });
-    window.__qaFlashObserver.observe(grid, { subtree: true, attributes: true, attributeFilter: ['class'] });
-    return true;
-  })()`);
-  const clickInfo = await evaluate(String.raw`(() => {
-    const scene = window.__treeScene;
-    if (!scene || typeof scene.getSlotPoint !== 'function') return { ok: false, reason: 'no scene' };
-    const point = scene.getSlotPoint(${Number(targetWish.slot) || 0});
-    if (!point) return { ok: false, reason: 'no point' };
-    const canvas = document.getElementById('tree-canvas');
-    canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: point.x, clientY: point.y }));
-    return { ok: true, point };
-  })()`);
-  must(clickInfo.ok, '3D 环绕下可用 getSlotPoint 计算挂饰屏幕坐标', clickInfo);
-  await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 10000, label: '点击 3D 树上的挂饰后祝福墙打开' });
-  const orbitAfterTreeClick = await readSceneInfo();
-  expect('点击挂饰开墙后 3D 环绕暂停', orbitAfterTreeClick.orbitPaused === true, orbitAfterTreeClick);
-  await waitForExpr(String.raw`Boolean(window.__qaFlash) && window.__qaFlash.seen === true`, {
-    timeout: 6000,
-    interval: 100,
-    label: '点树挂饰后卡片出现 .is-flash 高亮',
-  });
-  // 墙会因 refreshState 二次 renderWall 重绘，等卡片重新渲染出来再断言
-  let flash = null;
-  const flashDeadline = Date.now() + 6000;
-  while (Date.now() < flashDeadline) {
-    flash = await evaluate(String.raw`(() => ({
-      flash: window.__qaFlash || { seen: false, id: null },
-      cardExists: Boolean(document.querySelector('.wish-card[data-id="${targetWish.id}"]')),
-      cardText: (document.querySelector('.wish-card[data-id="${targetWish.id}"] .wish-text') || {}).textContent || null,
-      cardCount: document.querySelectorAll('#wall-grid .wish-card').length,
-    }))()`);
-    if (flash.cardExists && flash.cardText === targetWish.wish) break;
-    await sleep(200);
-  }
-  expect('3D 点击联动高亮的是对应卡片', flash.flash.seen && flash.flash.id === targetWish.id, flash.flash);
-  expect('3D 点击联动卡片存在且文字正确', flash.cardExists && flash.cardText === targetWish.wish, flash);
-  await evaluate(String.raw`document.getElementById('btn-wall-back').click(), true`);
-  await waitForExpr(String.raw`document.getElementById('wall').hidden`, { timeout: 8000, label: '关闭 3D 点击联动的祝福墙' });
-  await sleep(400);
-  const orbitAfterClose2 = await readSceneInfo();
-  expect('关闭墙后 3D 环绕再次恢复', orbitAfterClose2.orbitPaused === false, orbitAfterClose2);
-
   // 两套主题的 3D 截图：优先用「主题对照树」（treeB 与 treeA 同主题时创建），否则用树 B
   const shotTreeId = extraTreeId || treeBId;
   if (shotTreeId !== treeBId) {
     await gotoTree(shotTreeId);
-    await waitForExpr(String.raw`!document.getElementById('reveal').hidden || !document.getElementById('wall').hidden`, {
+    await waitForExpr(String.raw`Boolean(document.body && document.body.classList.contains('is-revealing'))`, {
       timeout: 25000,
-      label: '主题对照树点亮页加载',
+      interval: 50,
+      label: '主题对照树进入揭幕',
     });
-    await sleep(300);
-    if (await evaluate(String.raw`!document.getElementById('reveal').hidden`)) {
-      await waitForExpr(String.raw`!document.getElementById('wall').hidden`, { timeout: 20000, label: '主题对照树揭幕后自动开墙' });
-    }
-    await evaluate(String.raw`document.getElementById('btn-wall-back').click(), true`);
-    await waitForExpr(String.raw`document.getElementById('wall').hidden`, { timeout: 8000, label: '关闭主题对照树祝福墙' });
-    await sleep(500);
+    await waitForExpr(String.raw`!document.body.classList.contains('is-revealing') && document.body.classList.contains('is-lit')`, {
+      timeout: 25000,
+      label: '主题对照树揭幕结束',
+    });
+    await sleep(700);
+    const extraChrome = await readChrome();
+    expect('主题对照树点亮后不自动开墙', extraChrome.wallHidden === true, extraChrome);
+    await waitForExpr(
+      String.raw`(() => { const w = document.getElementById('ornament-labels'); return w && !w.hidden && document.querySelectorAll('.ornament-label:not([hidden])').length > 0; })()`,
+      { timeout: 8000, interval: 120, label: '主题对照树名字标签出现' }
+    );
   }
   const shotScene = await readSceneInfo();
   expect(
@@ -1612,11 +1826,15 @@ async function phaseLit(treeAId, treeBId, extraTreeId, treeAVisual) {
   await expectNoHorizontalScroll('第二套主题点亮后 3D（390×844）');
   await shot('qa-20-themeB-3d-lit-mobile.png');
 
-  phase('B4 · 点亮后桌面 1280×800（3D 环绕）');
+  phase('B4 · 点亮后桌面 1280×800（3D 环绕 / 名字标签）');
   await setViewport(1280, 800, 1, false);
   await sleep(900);
   const orbitDesktop = await readSceneInfo();
   expect('桌面端点亮后 3D 环绕仍开启', orbitDesktop.orbitEnabled === true, orbitDesktop);
+  await waitForExpr(
+    String.raw`(() => { const w = document.getElementById('ornament-labels'); return w && !w.hidden && document.querySelectorAll('.ornament-label:not([hidden])').length > 0; })()`,
+    { timeout: 8000, interval: 120, label: '桌面端点后名字标签出现' }
+  );
   await waitForExpr(String.raw`Boolean(window.__treeScene && window.__treeScene._greet) && window.__treeScene._greet.opacity > 0.5`, {
     timeout: 8000,
     interval: 100,

@@ -8,6 +8,12 @@
    倒计时
    -------------------------------------------------------------------------- */
 
+.hero-countdown {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .hero-countdown .countdown-label {
   margin-right: 10px;
   font-family: var(--font-sans);
@@ -21,6 +27,22 @@
   font-variant-numeric: tabular-nums;
   min-width: 1.2em;
   text-align: center;
+}
+
+@media (max-width: 380px) {
+  .hero-countdown {
+    gap: 5px;
+    font-size: 11px;
+  }
+
+  .hero-countdown b {
+    font-size: 18px;
+  }
+
+  .hero-countdown .countdown-label {
+    margin-right: 6px;
+    letter-spacing: 0.14em;
+  }
 }
 
 /* --------------------------------------------------------------------------
@@ -570,6 +592,100 @@ body[data-page="landing"] .topbar-phase {
 #btn-hang[disabled] {
   font-size: 13px;
   letter-spacing: 0.05em;
+}
+
+/* --------------------------------------------------------------------------
+   点亮态：挂饰名字标签 + 挂饰小卡片
+   -------------------------------------------------------------------------- */
+
+.ornament-labels {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.ornament-labels[hidden] {
+  display: none !important;
+}
+
+.ornament-label {
+  position: absolute;
+  transform: translateY(-50%);
+  max-width: 108px;
+  padding: 1px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  background: rgba(4, 10, 20, 0.38);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 9px;
+  line-height: 1.5;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  transition: opacity 0.25s linear;
+}
+
+body.is-locked .ornament-labels,
+body.is-revealing .ornament-labels {
+  opacity: 0;
+}
+
+/* 挂饰小卡片（点亮后点树上挂饰） */
+.modal--wish {
+  z-index: 55;
+}
+
+.wish-card-panel {
+  width: min(360px, 100%);
+  padding: 26px 24px 22px;
+  text-align: center;
+  border-radius: 18px;
+}
+
+.wish-card-icon {
+  width: 84px;
+  height: 84px;
+  margin: 0 auto 8px;
+}
+
+.wish-card-icon canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.wish-card-name {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 19px;
+  line-height: 1.5;
+  letter-spacing: 0.05em;
+  color: var(--gold);
+  overflow-wrap: anywhere;
+}
+
+.wish-card-text {
+  margin: 12px 0 0;
+  font-family: var(--font-serif);
+  font-size: 16px;
+  line-height: 1.85;
+  letter-spacing: 0.04em;
+  color: rgba(255, 250, 238, 0.9);
+  overflow-wrap: anywhere;
+}
+
+.wish-card-date {
+  margin: 14px 0 0;
+  font-family: var(--font-latin);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: var(--ink-mute);
 }
 
 @media (max-width: 900px) {
