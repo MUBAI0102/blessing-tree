@@ -535,7 +535,7 @@ body.is-locked {
 .bg-preview {
   display: block;
   width: 100%;
-  height: 38px;
+  height: 42px;
   border-radius: 8px;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
 }
@@ -557,30 +557,51 @@ body.is-locked {
   color: var(--gold);
 }
 
-/* 4 套背景的小预览（纯 CSS，不依赖 3D） */
+/* 4 套背景的小预览：Codex 新背景缩略图（已提亮裁切） */
 .bg-galaxy {
-  background:
-    radial-gradient(70% 90% at 28% 22%, rgba(86, 128, 196, 0.9), rgba(30, 40, 86, 0) 62%),
-    radial-gradient(60% 80% at 78% 64%, rgba(150, 108, 196, 0.55), rgba(20, 24, 58, 0) 66%),
-    linear-gradient(160deg, #0a1430 0%, #1b1a42 58%, #070c1c 100%);
+  background-image: url('/img/backgrounds/galaxy-thumb.jpg');
+  background-color: #0a1430;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: cover;
+}
+
+.bg-fireplace,
+.bg-forest,
+.bg-lake {
+  position: relative;
+  background-color: #0a1220;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: cover;
+}
+
+.bg-fireplace::after,
+.bg-forest::after,
+.bg-lake::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    180deg,
+    rgba(4, 10, 20, 0) 0%,
+    rgba(4, 10, 20, 0.08) 55%,
+    rgba(4, 10, 20, 0.34) 100%
+  );
+  pointer-events: none;
 }
 
 .bg-fireplace {
-  background:
-    radial-gradient(64% 88% at 50% 92%, #ffb266 0%, #e0602c 32%, #7c2a14 62%, #240a06 100%),
-    linear-gradient(0deg, #2a0f0a, #180b08);
+  background-image: url('/img/backgrounds/fireplace-thumb.jpg');
 }
 
 .bg-forest {
-  background:
-    radial-gradient(80% 60% at 50% 8%, rgba(150, 210, 178, 0.42), rgba(12, 32, 24, 0) 64%),
-    linear-gradient(180deg, #0c2019 0%, #1b3a2b 56%, #07110d 100%);
+  background-image: url('/img/backgrounds/forest-thumb.jpg');
 }
 
 .bg-lake {
-  background:
-    radial-gradient(46% 46% at 66% 24%, rgba(196, 226, 255, 0.65), rgba(12, 28, 44, 0) 70%),
-    linear-gradient(180deg, #0b1c2e 0%, #16405a 54%, #07131f 100%);
+  background-image: url('/img/backgrounds/lake-thumb.jpg');
 }
 
 @media (max-width: 380px) {
@@ -589,7 +610,7 @@ body.is-locked {
   }
 
   .bg-preview {
-    height: 34px;
+    height: 36px;
   }
 
   .bg-name {

@@ -20,6 +20,7 @@ import { EffectComposer } from '../vendor/three/examples/jsm/postprocessing/Effe
 import { RenderPass } from '../vendor/three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from '../vendor/three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from '../vendor/three/examples/jsm/postprocessing/OutputPass.js';
+import { CODEX_BACKGROUND_GLSL } from './backgrounds-codex.js';
 
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
@@ -304,6 +305,7 @@ const backdropMaterial = new THREE.ShaderMaterial({
     uGroundCol: { value: new THREE.Color(0.01, 0.024, 0.046) },
     uMoonPos: { value: new THREE.Vector2(0.22, 0.72) },
     uMoonCol: { value: new THREE.Color(0.86, 0.94, 1.12) },
+    uNewSceneWeights: { value: new THREE.Vector3(0, 0, 0) },
   },
   vertexShader: /* glsl */`
     varying vec2 vUv;
@@ -343,6 +345,7 @@ const backdropMaterial = new THREE.ShaderMaterial({
     uniform vec3  uGroundCol;
     uniform vec2  uMoonPos;
     uniform vec3  uMoonCol;
+    uniform vec3  uNewSceneWeights;
 
     float hash21(vec2 p){
       p = fract(p * vec2(123.34, 456.21));
@@ -497,6 +500,8 @@ const backdropMaterial = new THREE.ShaderMaterial({
       return c;
     }
 
+    /*__CODEX__*/
+
     vec3 groundOnly(vec2 q){
       float wy = clamp((uHorizon - q.y) / max(0.0001, uHorizon), 0.0, 1.0);
       return uGroundCol * (0.42 + 0.58 * smoothstep(0.0, 1.0, wy));
@@ -504,7 +509,19 @@ const backdropMaterial = new THREE.ShaderMaterial({
 
     void main(){
       vec2 p = vUv;
+      float newW = clamp(uNewSceneWeights.x + uNewSceneWeights.y + uNewSceneWeights.z, 0.0, 1.0);
+      vec3 cNew = vec3(0.0);
+      if (newW > 0.001) {
+        vec2 np = (p - 0.5) * vec2(uAspect, 1.0);
+        if (uNewSceneWeights.x > 0.001) cNew += cxSceneFireplace(np, uTime) * uNewSceneWeights.x * CX_GAIN_FIRE;
+        if (uNewSceneWeights.y > 0.001) cNew += cxSceneForest(np, uTime) * uNewSceneWeights.y * CX_GAIN_FOREST;
+        if (uNewSceneWeights.z > 0.001) cNew += cxSceneLake(np, uTime) * uNewSceneWeights.z * CX_GAIN_LAKE;
+        cNew = pow(max(cNew, vec3(0.0)), vec3(CX_GAMMA));
+      }
       vec3 c;
+      if (newW > 0.999) {
+        c = cNew;                      // skip the galaxy shader completely
+      } else {
       bool hasWater = uWaterAmt > 0.001;
       if (p.y < uHorizon - 0.002) {
         c = hasWater ? water(p) : groundOnly(p);
@@ -528,6 +545,8 @@ const backdropMaterial = new THREE.ShaderMaterial({
       float vig = smoothstep(1.18, 0.20, length(v));
       c *= mix(0.66, 1.0, vig);
       c *= mix(0.80, 1.0, smoothstep(0.0, 0.46, p.x));
+      if (newW > 0.001) c = mix(c, cNew, newW);
+      }
 
       gl_FragColor = vec4(c, 1.0);       // the film grain is added when it is put on screen
     }
@@ -535,11 +554,12 @@ const backdropMaterial = new THREE.ShaderMaterial({
   depthTest: false,
   depthWrite: false,
 });
+backdropMaterial.fragmentShader = backdropMaterial.fragmentShader.replace('/*__CODEX__*/', CODEX_BACKGROUND_GLSL);
 
 /* The backdrop is by far the costliest shader, and it only drifts slowly once the camera
    is still. So it is drawn into a texture: all of it whenever the view changes, otherwise
    one third per frame. Putting that texture on screen, with the film grain, costs little. */
-const BAKE_SCALE = 1;
+let bgBakeScale = 1;
 const bake = {
   target: new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }),
   scene: new THREE.Scene(),
@@ -2056,8 +2076,8 @@ function applyCamera(t) {
 function bakeBackdrop() {
   const { target } = bake;
   const w = composer.readBuffer.width, h = composer.readBuffer.height;
-  const bw = Math.max(2, Math.round(w * BAKE_SCALE));
-  const bh = Math.max(2, Math.round(h * BAKE_SCALE));
+  const bw = Math.max(2, Math.round(w * bgBakeScale));
+  const bh = Math.max(2, Math.round(h * bgBakeScale));
   if (target.width !== bw || target.height !== bh) { target.setSize(bw, bh); bake.key = ''; }
   const u = backdropMaterial.uniforms;
   const key = [u.uHorizon, u.uPan, u.uLift, u.uHigh, u.uSkySpan, u.uTreeGlow, u.uAspect, u.uWide, u.uGlowX,
@@ -2065,7 +2085,8 @@ function bakeBackdrop() {
     u.uTint.value.r, u.uTint.value.g, u.uTint.value.b,
     u.uGroundCol.value.r, u.uGroundCol.value.g, u.uGroundCol.value.b,
     u.uMoonPos.value.x, u.uMoonPos.value.y,
-    u.uMoonCol.value.r, u.uMoonCol.value.g, u.uMoonCol.value.b]
+    u.uMoonCol.value.r, u.uMoonCol.value.g, u.uMoonCol.value.b,
+    u.uNewSceneWeights.value.x, u.uNewSceneWeights.value.y, u.uNewSceneWeights.value.z]
     .map((x) => x.value).concat(u.uTreeBase.value.x, u.uTreeBase.value.y, w, h, bw, bh).join();
   /* outside the live loop (stills, export) every frame is drawn whole, so it can be reproduced */
   const whole = pointerDt <= 0 || key !== bake.key;
@@ -2257,10 +2278,10 @@ function applyTheme(theme) {
    hearth glow) are ordinary objects that fade with those amounts.
    ===================================================================== */
 const BG_PRESETS = {
-  galaxy: { aurora: 1, ridge: 1, water: 1, warm: 0, moon: 0, star: 1, pines: 0, flies: 0, ember: 0, hearth: 0, dust: 1, snow: 1, flake: 1, tint: [1, 1, 1], ground: [0.010, 0.024, 0.046], moonCol: [0.86, 0.94, 1.12] },
-  fireplace: { aurora: 0, ridge: 0, water: 0, warm: 1, moon: 0, star: 0.04, pines: 0, flies: 0, ember: 1, hearth: 1, dust: 0.24, snow: 0.12, flake: 0.05, tint: [1.05, 0.94, 0.85], ground: [0.024, 0.012, 0.007], moonCol: [1.0, 0.72, 0.42] },
-  forest: { aurora: 0.10, ridge: 0.10, water: 0, warm: 0.05, moon: 0.72, star: 0.55, pines: 1, flies: 1, ember: 0, hearth: 0, dust: 0.55, snow: 0.5, flake: 0.34, tint: [0.90, 1.04, 0.97], ground: [0.008, 0.018, 0.012], moonCol: [0.55, 1.02, 0.68] },
-  lake: { aurora: 0, ridge: 1, water: 1, warm: 0, moon: 1, star: 1, pines: 0, flies: 0, ember: 0, hearth: 0, dust: 0.8, snow: 1, flake: 0.9, tint: [0.70, 0.82, 1.06], ground: [0.008, 0.020, 0.042], moonCol: [0.86, 0.94, 1.12] },
+  galaxy: { aurora: 1, ridge: 1, water: 1, warm: 0, moon: 0, star: 1, pines: 0, flies: 0, ember: 0, hearth: 0, dust: 1, snow: 1, flake: 1, tint: [1, 1, 1], ground: [0.010, 0.024, 0.046], moonCol: [0.86, 0.94, 1.12], newScene: [0, 0, 0] },
+  fireplace: { aurora: 0, ridge: 0, water: 0, warm: 0, moon: 0, star: 0, pines: 0, flies: 0, ember: 0, hearth: 0, dust: 0.16, snow: 0, flake: 0, tint: [1, 1, 1], ground: [0.02, 0.012, 0.007], moonCol: [1.0, 0.72, 0.42], newScene: [1, 0, 0] },
+  forest: { aurora: 0, ridge: 0, water: 0, warm: 0, moon: 0, star: 0, pines: 0, flies: 0, ember: 0, hearth: 0, dust: 0.42, snow: 0.55, flake: 0.35, tint: [1, 1, 1], ground: [0.02, 0.05, 0.06], moonCol: [0.7, 0.9, 1.0], newScene: [0, 1, 0] },
+  lake: { aurora: 0, ridge: 0, water: 0, warm: 0, moon: 0, star: 0, pines: 0, flies: 0, ember: 0, hearth: 0, dust: 0.6, snow: 0.8, flake: 0.7, tint: [1, 1, 1], ground: [0.01, 0.02, 0.04], moonCol: [0.9, 0.95, 1.1], newScene: [0, 0, 1] },
 };
 const BG_KEYS = ['aurora', 'ridge', 'water', 'warm', 'moon', 'star', 'pines', 'flies', 'ember', 'hearth', 'dust', 'snow', 'flake'];
 const BG_COLORS = ['tint', 'ground', 'moonCol'];
@@ -2271,6 +2292,7 @@ const BG = {
     return BG_PRESETS[id] ? id : 'galaxy';
   })(),
   cur: null,
+  newW: [0, 0, 0],
   lastT: 0,
 };
 BG.cur = JSON.parse(JSON.stringify(BG_PRESETS.galaxy));
@@ -2490,11 +2512,19 @@ function updateBgEmbers(t, k) {
 function updateBackground(ambT) {
   const cur = BG.cur;
   const target = BG_PRESETS[BG.target] || BG_PRESETS.galaxy;
-  let dt = ambT - BG.lastT;
+  const nowMs = performance.now();
+  let dt = (nowMs - (BG.lastMs || nowMs - 16)) / 1000;
   if (!(dt > 0) || dt > 0.25) dt = 0.016;
+  BG.lastMs = nowMs;
   BG.lastT = ambT;
   const k = 1 - Math.exp(-dt * 3.2);
   let settled = true;
+  const tw = target.newScene || BG_PRESETS.galaxy.newScene;
+  for (let i = 0; i < 3; i++) {
+    BG.newW[i] += (tw[i] - BG.newW[i]) * k;
+    if (Math.abs(tw[i] - BG.newW[i]) > 0.0025) settled = false;
+    else BG.newW[i] = tw[i];
+  }
   for (const key of BG_KEYS) {
     cur[key] += (target[key] - cur[key]) * k;
     if (Math.abs(target[key] - cur[key]) > 0.0025) settled = false;
@@ -2519,6 +2549,7 @@ function updateBackground(ambT) {
   u.uTint.value.setRGB(cur.tint[0], cur.tint[1], cur.tint[2]);
   u.uGroundCol.value.setRGB(cur.ground[0], cur.ground[1], cur.ground[2]);
   u.uMoonCol.value.setRGB(cur.moonCol[0], cur.moonCol[1], cur.moonCol[2]);
+  u.uNewSceneWeights.value.set(BG.newW[0], BG.newW[1], BG.newW[2]);
 
   bgSnowNow = cur.snow;
   bgDustNow = cur.dust;
@@ -2547,6 +2578,7 @@ function setBackground(id) {
   if (key === 'lakeside' || key === 'lake' || key === 'moon') key = 'lake';
   if (!BG_PRESETS[key]) return false;
   BG.target = key;
+  bgBakeScale = key === 'galaxy' ? 1 : 0.62;
   return true;
 }
 function getBackground() { return BG.target; }
@@ -2577,7 +2609,7 @@ function renderScene(showT, ambT, flags = {}) {
   updateTrail(showT);
   updateBeads(showT);
   updateFlakes(ambT);
-  bigFlakes.material.uniforms.uDim.value = dark ? 0.42 : bgFlakeNow;
+  bigFlakes.material.uniforms.uDim.value = bgFlakeNow * (dark ? 0.42 : 1.0);
   updateFireworks(dark ? 0 : showT);
   if (typeof flags.onFrame === 'function') flags.onFrame(showT, ambT, dark);
   bakeBackdrop();

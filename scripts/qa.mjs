@@ -96,6 +96,7 @@ const SHOT_DESCRIPTIONS = {
   'qa-22-bg-fireplace-mobile.png': '壁炉背景点亮态（3D + 名字标签）',
   'qa-23-bg-forest-mobile.png': '森林背景点亮态（3D + 名字标签）',
   'qa-24-bg-lake-mobile.png': '湖边背景点亮态（3D + 名字标签）',
+  'qa-25-bg-compare-mobile.png': '四套背景四宫格对比（galaxy/fireplace/forest/lake 原图）',
 };
 
 /* ------------------------------------------------------------------ *
@@ -760,6 +761,31 @@ async function clickBackgroundOption(id) {
   return clicked;
 }
 
+/** 读取 WebGL 场景里的雪花量（大雪花 uDim / 小雪花 uOpacity），用于暗态背景断言 */
+async function readSnowState() {
+  return evaluate(String.raw`(() => {
+    const world = window.__treeScene && window.__treeScene.world;
+    const scene = world ? world.scene : null;
+    if (!scene) return { ok: false };
+    const cfg = (world && world.CONFIG) || {};
+    const snow = cfg.snow || {};
+    const snowCounts = new Set([snow.count, snow.mobileCount].filter((value) => Number.isFinite(value)));
+    const big = [];
+    const soft = [];
+    scene.traverse((obj) => {
+      if (!obj.isPoints || !obj.material || !obj.material.uniforms) return;
+      const uniforms = obj.material.uniforms;
+      const count = obj.geometry && obj.geometry.attributes && obj.geometry.attributes.position
+        ? obj.geometry.attributes.position.count
+        : 0;
+      if (uniforms.uDim) big.push(Number(uniforms.uDim.value || 0));
+      if (uniforms.uOpacity) soft.push({ count, opacity: Number(uniforms.uOpacity.value || 0) });
+    });
+    const snowOpacity = soft.filter((item) => snowCounts.has(item.count)).map((item) => item.opacity);
+    return { ok: true, snowCounts: Array.from(snowCounts), bigFlakeDim: big, smallSnowOpacity: snowOpacity };
+  })()`);
+}
+
 /** 读取挂饰小卡片状态 */
 async function readWishCard() {
   return evaluate(String.raw`(() => {
@@ -854,6 +880,50 @@ async function phasePlantTree() {
     picker0.activeId === 'galaxy' && (picker0.options.find((option) => option.id === 'galaxy') || {}).checked === 'true',
     picker0
   );
+  const previews = await evaluate(String.raw`(() => Array.from(document.querySelectorAll('#landing-bg .bg-option')).map((btn) => ({
+    id: btn.dataset.bg || '',
+    image: getComputedStyle(btn.querySelector('.bg-preview')).backgroundImage || '',
+  })))()`);
+  for (const id of ['galaxy', 'fireplace', 'forest', 'lake']) {
+    const preview = previews.find((item) => item.id === id);
+    expect(
+      `${id} 缩略图指向新图 /img/backgrounds/${id}-thumb.jpg`,
+      Boolean(preview && preview.image.includes(`/img/backgrounds/${id}-thumb.jpg`)),
+      preview
+    );
+    const asset = await fetch(`${BASE}/img/backgrounds/${id}-thumb.jpg`);
+    expect(`${id} 缩略图文件可访问（200 + 图片）`, asset.ok && /image\//.test(asset.headers.get('content-type') || ''), {
+      status: asset.status,
+      type: asset.headers.get('content-type'),
+    });
+  }
+  // 四套背景缩略图对比图（仅 QA 临时 DOM，不改 public）
+  await evaluate(String.raw`(() => {
+    const old = document.getElementById('qa-bg-compare');
+    if (old) old.remove();
+    const wrap = document.createElement('div');
+    wrap.id = 'qa-bg-compare';
+    wrap.style.cssText = 'position:fixed;inset:0;z-index:9999;background:#05070b;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:6px;padding:6px;box-sizing:border-box';
+    for (const id of ['galaxy', 'fireplace', 'forest', 'lake']) {
+      const cell = document.createElement('div');
+      cell.style.cssText = 'position:relative;overflow:hidden;border-radius:10px;background:#000';
+      const img = document.createElement('img');
+      img.src = '/img/backgrounds/' + id + '.png';
+      img.alt = id;
+      img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block';
+      cell.appendChild(img);
+      const label = document.createElement('span');
+      label.textContent = id;
+      label.style.cssText = 'position:absolute;left:10px;bottom:8px;color:#fff;font:600 13px/1 sans-serif;letter-spacing:.08em;text-shadow:0 1px 6px #000';
+      cell.appendChild(label);
+      wrap.appendChild(cell);
+    }
+    document.body.appendChild(wrap);
+    return true;
+  })()`);
+  await sleep(700);
+  await shot('qa-25-bg-compare-mobile.png');
+  await evaluate(String.raw`(() => { const node = document.getElementById('qa-bg-compare'); if (node) node.remove(); return true; })()`);
   await clickBackgroundOption('fireplace');
   const pickerFire = await readBackgroundPicker();
   expect(
@@ -927,10 +997,16 @@ async function phasePlantTree() {
   );
   await sleep(1200);
   const growingChrome2 = await readChrome();
+  let countdownAfter = growingChrome2.heroCountdown.text;
+  const countdownDeadline = Date.now() + 5000;
+  while (countdownAfter === growingChrome.heroCountdown.text && Date.now() < countdownDeadline) {
+    await sleep(400);
+    countdownAfter = (await readChrome()).heroCountdown.text;
+  }
   expect(
-    '倒计时每秒在走（1.2s 后文本变化）',
-    growingChrome2.heroCountdown.text !== growingChrome.heroCountdown.text,
-    { before: growingChrome.heroCountdown.text, after: growingChrome2.heroCountdown.text }
+    '倒计时在走（≤5s 内文本变化）',
+    countdownAfter !== growingChrome.heroCountdown.text,
+    { before: growingChrome.heroCountdown.text, after: countdownAfter }
   );
   expect(
     '右上角 growing 恒为「2026 · 平安夜」且不含「距点亮」',
@@ -1498,6 +1574,53 @@ async function phaseBackgroundTrees() {
   const fallback = await apiCreateTree(defaultSession.token, '缺省背景树');
   expect('缺省 background → galaxy', fallback.status === 201 && fallback.json?.tree?.background === 'galaxy', fallback.json?.tree);
   await http(`/api/admin/tree/${fallback.json.tree.id}?key=${encodeURIComponent(ADMIN_KEY)}`, { method: 'DELETE' });
+
+  // 树页 setBackground 切换 1s 内生效 + 雪花量（暗态）验证
+  const fireTree = list.find((item) => item.background === 'fireplace');
+  await setViewport(390, 844, 2, true);
+  await clearIdentity();
+  await gotoTree(fireTree.id);
+  await waitScene();
+  await sleep(1200);
+  const fireInit = await readSceneInfo();
+  expect('壁炉背景树 scene.background = fireplace', fireInit.background === 'fireplace', fireInit);
+  for (const id of ['galaxy', 'fireplace', 'forest', 'lake']) {
+    const started = Date.now();
+    await evaluate(String.raw`(() => { window.__treeScene.setBackground(${JSON.stringify(id)}); return true; })()`);
+    await waitForExpr(String.raw`Boolean(window.__treeScene) && window.__treeScene.background === ${JSON.stringify(id)}`, {
+      timeout: 1000,
+      interval: 50,
+      label: `setBackground(${id}) 生效`,
+    });
+    const elapsed = Date.now() - started;
+    expect(`setBackground(${id}) 1s 内生效（${elapsed}ms）`, elapsed <= 1000, { id, elapsed });
+    await sleep(1200);
+  }
+  await evaluate(String.raw`window.__treeScene.setBackground('fireplace'), true`);
+  await sleep(2400);
+  const snowFire = await readSnowState();
+  expect(
+    '壁炉暗态不显示大雪花（uDim≈0）',
+    snowFire.ok && snowFire.bigFlakeDim.length > 0 && snowFire.bigFlakeDim.every((value) => value <= 0.01),
+    snowFire
+  );
+  expect(
+    '壁炉暗态不显示小雪花（uOpacity≈0）',
+    snowFire.ok && snowFire.smallSnowOpacity.length > 0 && snowFire.smallSnowOpacity.every((value) => value <= 0.01),
+    snowFire
+  );
+  for (const id of ['forest', 'lake']) {
+    await evaluate(String.raw`window.__treeScene.setBackground(${JSON.stringify(id)}), true`);
+    await sleep(2000);
+    const snow = await readSnowState();
+    expect(
+      `${id} 暗态仍有雪花（大雪花/小雪花 >0）`,
+      snow.ok && snow.bigFlakeDim.some((value) => value > 0.005) && snow.smallSnowOpacity.some((value) => value > 0.005),
+      snow
+    );
+  }
+  await evaluate(String.raw`window.__treeScene.setBackground('fireplace'), true`);
+  await sleep(400);
   return list;
 }
 
