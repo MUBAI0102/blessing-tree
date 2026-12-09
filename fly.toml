@@ -1,0 +1,52 @@
+﻿# 鍦ｈ癁鏍?路 Fly.io 閮ㄧ讲閰嶇疆锛堥閫夋柟妗堬級
+#
+# Free 璁″垝锛?0/鏈堬紝鍚瘡鏈?$5 鐢ㄩ噺棰濆害锛涢渶瑕佷竴寮?Visa/MasterCard 鍋氳韩浠介獙璇侊紙涓嶈秴棰濅笉鎵ｈ垂锛夈€?# 杩欏彴鏈哄櫒 shared-cpu-1x/256MB 鈮?$2.19/鏈?+ 1GB 鍗?鈮?$0.15/鏈?+ 灏戦噺娴侀噺锛?0 澶╄繙浣庝簬 $5銆?#
+# 棣栨閮ㄧ讲锛堝湪浠撳簱鏍圭洰褰曟墽琛岋級锛?#   cp deploy/fly.toml ./fly.toml          # flyctl 榛樿璇绘牴鐩綍 fly.toml
+#   fly launch --no-deploy                  # 璇嗗埆 Dockerfile锛屽垱寤?app锛坅pp 鍚嶈鏀瑰敮涓€锛?#   fly volumes create tree_data -r sin -s 1
+#   fly secrets set SECRET="$(openssl rand -hex 32)" ADMIN_KEY="鎹㈡垚闀垮瘑閽? \
+#                   SITE_TITLE="骞冲畨澶?路 绁濈鏍? HOST_NAME="浣犵殑鍚嶅瓧"
+#   fly deploy
+#   fly open /api/health                    # 搴旇繑鍥?{"ok":true,...}
+#
+# 涔嬪悗鏀逛唬鐮侀噸鏂伴儴缃诧細fly deploy
+# 鐪嬫棩蹇楋細fly logs      鏀规満鍣ㄨ鏍硷細fly scale vm shared-cpu-1x --memory 512
+# 璇存槑锛欶ree 璁″垝涓嶅己鍒朵紤鐪狅紝鎵€浠ユ爲鏃跺埢鍦ㄧ嚎锛涙暟鎹啓鍦?/data 鐨?1GB 鎸佷箙鍗烽噷锛岄噸鍚?閲嶉儴缃蹭笉涓€?# 濡傛灉涓嶆兂缁戝崱锛岃 deploy/render.yaml + Upstash 鐨勫閫夋柟妗堛€?
+app = "wish-tree-2026"
+primary_region = "sin" # 鏂板姞鍧★紱涓滀含鐢?"nrt"锛屽欢杩熷啀浣庝竴鐐逛絾娴侀噺鐣ヨ吹
+
+[build]
+  dockerfile = "deploy/Dockerfile"
+
+[env]
+  PORT = "8787"
+  DATA_DIR = "/data"
+  PUBLIC_DIR = "/app/public"
+  NODE_ENV = "production"
+  # 浠ヤ笅鎸夐渶瑕嗙洊锛堜篃鍙互 fly secrets set锛夛細
+  # SITE_TITLE = "骞冲畨澶?路 绁濈鏍?
+  # HOST_NAME = "灏忕矇"
+  # LIGHT_AT = "2026-12-24T20:00:00+08:00"
+  # ALLOW_AFTER_LIGHT = "0"
+
+[http_service]
+  internal_port = 8787
+  force_https = true
+  # Free 璁″垝涓嶈姹備紤鐪狅細淇濇寔甯搁┗锛屽井淇￠噷绗竴娆℃墦寮€涔熶笉鐢ㄧ瓑鍐峰惎鍔?  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"
+
+[[mounts]]
+  source = "tree_data"
+  destination = "/data"
+
+[checks.health]
+  type = "http"
+  port = 8787
+  path = "/api/health"
+  interval = "30s"
+  timeout = "5s"
+  grace_period = "10s"

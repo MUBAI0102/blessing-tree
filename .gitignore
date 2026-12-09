@@ -7,3 +7,6 @@ node_modules/
 .DS_Store
 
 .edge-profile-qa/
+
+# 发布用精简副本（由部署流程生成，不入库）
+_deploy/
