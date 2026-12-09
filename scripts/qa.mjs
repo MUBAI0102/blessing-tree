@@ -97,6 +97,8 @@ const SHOT_DESCRIPTIONS = {
   'qa-23-bg-forest-mobile.png': '森林背景点亮态（3D + 名字标签）',
   'qa-24-bg-lake-mobile.png': '湖边背景点亮态（3D + 名字标签）',
   'qa-25-bg-compare-mobile.png': '四套背景四宫格对比（galaxy/fireplace/forest/lake 原图）',
+  'qa-26-tree-rebuild-entry-mobile.png': '树页「重新建树」入口（树主、点亮前）',
+  'qa-27-rebuild-confirm-mobile.png': '「重新建树」二次确认弹层',
 };
 
 /* ------------------------------------------------------------------ *
@@ -1625,6 +1627,136 @@ async function phaseBackgroundTrees() {
 }
 
 /* ------------------------------------------------------------------ *
+ * A4c：重新建树（树主删树 → 回入口重种；权限/确认/旧链接）
+ * ------------------------------------------------------------------ */
+
+async function phaseRebuildFlow() {
+  phase('A4c · 重新建树：入口/确认/删除/重建 + 权限');
+  const owner = await apiSessionQuiet('qarebuild' + '0'.repeat(22));
+  const ownerCid = owner.cid;
+  const created = await apiCreateTree(owner.token, '重新建树测试树', 'forest');
+  must(created.status === 201 && created.json?.tree?.id, '创建「重新建树」测试树（forest 背景）', created.status);
+  const treeId = created.json.tree.id;
+  for (let i = 0; i < 2; i += 1) {
+    const writer = await apiSessionQuiet(undefined);
+    const wish = await apiWish(treeId, writer.token, {
+      wish: `重新建树测试祝福 ${i + 1}`,
+      name: ['小甲', '小乙'][i],
+      shape: ['star', 'bell'][i],
+      color: ['gold', 'ice'][i],
+    });
+    must(wish.status === 201, `重新建树测试树第 ${i + 1} 条祝福`, wish.status);
+  }
+
+  // 后端权限：非树主 404、无 token 401
+  const outsider = await apiSessionQuiet(undefined);
+  const outsiderDelete = await http(`/api/tree/${treeId}`, { method: 'DELETE', token: outsider.token });
+  expect('非树主 DELETE /api/tree/:id → 404', outsiderDelete.status === 404 && outsiderDelete.json?.error?.code === 'NOT_FOUND', outsiderDelete);
+  const anonymousDelete = await http(`/api/tree/${treeId}`, { method: 'DELETE' });
+  expect('无 token DELETE /api/tree/:id → 401', anonymousDelete.status === 401, anonymousDelete.status);
+
+  await setViewport(390, 844, 2, true);
+  // 非树主访问：树页不显示「重新建树」
+  await setIdentity(outsider.cid, outsider.token);
+  await gotoTree(treeId);
+  await waitTreePage();
+  await waitScene();
+  const outsiderBtn = await evaluate(String.raw`(() => {
+    const node = document.getElementById('btn-rebuild');
+    return node ? { hidden: Boolean(node.hidden), visible: Boolean(node.offsetParent), disabled: Boolean(node.disabled) } : null;
+  })()`);
+  expect('非树主树页看不到「重新建树」', !outsiderBtn || outsiderBtn.hidden || !outsiderBtn.visible, outsiderBtn);
+
+  // 树主访问：可见 + 截图入口
+  await setIdentity(ownerCid, owner.token);
+  await gotoTree(treeId);
+  await waitTreePage();
+  await waitScene();
+  await sleep(600);
+  const ownerBtn = await evaluate(String.raw`(() => {
+    const node = document.getElementById('btn-rebuild');
+    return node ? { hidden: Boolean(node.hidden), visible: Boolean(node.offsetParent), disabled: Boolean(node.disabled), text: (node.textContent || '').trim() } : null;
+  })()`);
+  expect(
+    '树主树页可见「重新建树」按钮',
+    Boolean(ownerBtn && !ownerBtn.hidden && ownerBtn.visible && !ownerBtn.disabled && /重新建树/.test(ownerBtn.text)),
+    ownerBtn
+  );
+  await expectNoHorizontalScroll('重新建树入口（390×844）');
+  await shot('qa-26-tree-rebuild-entry-mobile.png');
+
+  // landing 我的树卡片也有「重新建树」
+  await gotoLanding();
+  await waitForExpr(String.raw`!document.getElementById('my-tree-card').hidden`, { timeout: 15000, label: '我的树卡片出现' });
+  const landingBtn = await evaluate(String.raw`(() => {
+    const node = document.getElementById('btn-rebuild-landing');
+    return node ? { hidden: Boolean(node.hidden), visible: Boolean(node.offsetParent), disabled: Boolean(node.disabled) } : null;
+  })()`);
+  expect('我的树卡片有「重新建树」入口', Boolean(landingBtn && !landingBtn.hidden && landingBtn.visible && !landingBtn.disabled), landingBtn);
+
+  // 回树页：打开二次确认
+  await gotoTree(treeId);
+  await waitTreePage();
+  await waitScene();
+  await sleep(400);
+  await evaluate(String.raw`document.getElementById('btn-rebuild').click(), true`);
+  await waitForExpr(String.raw`!document.getElementById('rebuild-confirm').hidden`, { timeout: 8000, label: '重新建树确认弹层出现' });
+  const modal = await evaluate(String.raw`(() => ({
+    title: (document.getElementById('rebuild-title')?.textContent || '').trim(),
+    desc: (document.getElementById('rebuild-desc')?.textContent || '').trim(),
+    cancel: Boolean(document.getElementById('btn-rebuild-cancel')),
+    confirm: Boolean(document.getElementById('btn-rebuild-confirm')),
+    confirmText: (document.getElementById('btn-rebuild-confirm')?.textContent || '').trim(),
+  }))()`);
+  expect('确认弹层标题为「删掉这棵树，重新种一棵？」', /删掉这棵树/.test(modal.title), modal.title);
+  expect('确认弹层说明提到 2 个祝福与旧链接失效', /2\s*个祝福/.test(modal.desc) && /旧分享链接|失效/.test(modal.desc), modal.desc);
+  expect('确认弹层有取消/确认按钮', modal.cancel && modal.confirm && /删除并重新建树/.test(modal.confirmText), modal);
+  await expectNoHorizontalScroll('重新建树确认（390×844）');
+  await shot('qa-27-rebuild-confirm-mobile.png');
+
+  // 取消不删除
+  await evaluate(String.raw`document.getElementById('btn-rebuild-cancel').click(), true`);
+  await waitForExpr(String.raw`document.getElementById('rebuild-confirm').hidden`, { timeout: 8000, label: '取消后确认弹层关闭' });
+  const afterCancel = await http(`/api/tree/${treeId}`);
+  expect('取消后树仍然存在', afterCancel.status === 200, afterCancel.status);
+
+  // Esc 关闭
+  await evaluate(String.raw`document.getElementById('btn-rebuild').click(), true`);
+  await waitForExpr(String.raw`!document.getElementById('rebuild-confirm').hidden`, { timeout: 8000, label: '再次打开确认弹层' });
+  await evaluate(String.raw`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })), true`);
+  await waitForExpr(String.raw`document.getElementById('rebuild-confirm').hidden`, { timeout: 8000, label: 'Esc 关闭确认弹层' });
+  expect('Esc 可关闭重新建树确认弹层', true);
+
+  // 确认删除 → 回入口 → 旧链接 404 / /api/my 空 / 同 cid 可重建
+  await evaluate(String.raw`document.getElementById('btn-rebuild').click(), true`);
+  await waitForExpr(String.raw`!document.getElementById('rebuild-confirm').hidden`, { timeout: 8000, label: '确认前再次打开弹层' });
+  await evaluate(String.raw`document.getElementById('btn-rebuild-confirm').click(), true`);
+  await waitForExpr(String.raw`document.body.dataset.page === 'landing' && !document.getElementById('landing-form').hidden`, {
+    timeout: 15000,
+    label: '删除后回到入口并显示建树表单',
+  });
+  const pathname = await evaluate(String.raw`location.pathname`);
+  expect('确认删除后回到入口 /', pathname === '/', pathname);
+  expect(
+    '入口重新显示建树表单',
+    await evaluate(String.raw`Boolean(document.getElementById('landing-name')) && Boolean(document.getElementById('btn-create-tree'))`)
+  );
+  const oldLink = await http(`/api/tree/${treeId}`);
+  expect('删除后旧链接 /api/tree/<id> → 404', oldLink.status === 404 && oldLink.json?.error?.code === 'NOT_FOUND', oldLink.status);
+  const myAfter = await http('/api/my', { token: owner.token });
+  expect('删除后 /api/my 的 tree 为 null', myAfter.status === 200 && myAfter.json?.tree === null, myAfter.json);
+  const rebuilt = await apiCreateTree(owner.token, '重新建树后的新树', 'galaxy');
+  expect(
+    '同 cid 可以重新建树（新 id、空树）',
+    rebuilt.status === 201 && rebuilt.json?.tree?.id && rebuilt.json.tree.id !== treeId && rebuilt.json.tree.total === 0,
+    rebuilt.json?.tree
+  );
+  await http(`/api/admin/tree/${rebuilt.json.tree.id}?key=${encodeURIComponent(ADMIN_KEY)}`, { method: 'DELETE' });
+  const healthAfter = await http('/api/health');
+  expect('删除测试树不影响其它主树', healthAfter.json?.trees >= 2, healthAfter.json);
+}
+
+/* ------------------------------------------------------------------ *
  * A5：旧 v1 单树数据迁移 /t/legacy
  * ------------------------------------------------------------------ */
 
@@ -1736,6 +1868,8 @@ async function phaseLit(treeAId, treeBId, extraTreeId, treeAVisual, bgTrees = []
   expect('点亮后种树 → 409 LOCKED', lateTree.status === 409 && lateTree.json?.error?.code === 'LOCKED', lateTree.status);
   const lateRename = await http(`/api/tree/${treeAId}`, { method: 'PATCH', token: session.token, body: { hostName: '点亮后改名' } });
   expect('点亮后改名 → 409 LOCKED', lateRename.status === 409 && lateRename.json?.error?.code === 'LOCKED', lateRename.status);
+  const lateDelete = await http(`/api/tree/${treeAId}`, { method: 'DELETE', token: session.token });
+  expect('点亮后 DELETE /api/tree/:id → 409 LOCKED', lateDelete.status === 409 && lateDelete.json?.error?.code === 'LOCKED', lateDelete.status);
 
   const witnessSession = await apiSession(undefined);
   const w1 = await http(`/api/tree/${treeAId}/witness`, { method: 'POST', token: witnessSession.token });
@@ -1782,6 +1916,11 @@ async function phaseLit(treeAId, treeBId, extraTreeId, treeAVisual, bgTrees = []
   expect('点亮后 topbar 为「已点亮 · 6 个祝福」', /已点亮/.test(litChrome.topbar) && /6\s*个祝福/.test(litChrome.topbar), litChrome.topbar);
   expect('点亮后 hero 副标题不以句号结尾', !/[。]$/.test(litChrome.heroSub), litChrome.heroSub);
   expect('点亮后 body.is-lit', litChrome.isLit === true, litChrome);
+  const litRebuildBtn = await evaluate(String.raw`(() => {
+    const node = document.getElementById('btn-rebuild');
+    return node ? { hidden: Boolean(node.hidden), visible: Boolean(node.offsetParent), disabled: Boolean(node.disabled) } : null;
+  })()`);
+  expect('点亮后树页「重新建树」隐藏/禁用', !litRebuildBtn || litRebuildBtn.hidden || !litRebuildBtn.visible || litRebuildBtn.disabled, litRebuildBtn);
   const timeline = await evaluate(String.raw`(() => {
     const data = window.__qaTimeline || {};
     return {
@@ -2235,6 +2374,7 @@ async function main() {
     await phaseFullRevealScreenshot(planted.treeAId);
     const adminInfo = await phaseRenameAndAdmin(planted.treeAId, friend.treeBId, planted, friend, seeded.crowd);
     const bgTrees = await phaseBackgroundTrees();
+    await phaseRebuildFlow();
     await phaseLegacyMigration();
     await phaseLit(planted.treeAId, friend.treeBId, adminInfo.extraTreeId, adminInfo.treeAVisual, bgTrees);
   } catch (error) {

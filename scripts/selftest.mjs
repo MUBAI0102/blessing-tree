@@ -492,6 +492,69 @@ test('每棵树背景：默认 galaxy、四种都能建、非法 400、旧数据
   }
 });
 
+test('树主删树：非树主 404、成功删旧链接 404、/api/my 清空、同 cid 可重新种、点亮后 LOCKED', async () => {
+  const srv = await startServer({ RATE_LIMIT_PER_HOUR: '1000' });
+  const owner = await session(srv.base);
+  const other = await session(srv.base);
+  const visitor = await session(srv.base);
+  let treeId = null;
+  try {
+    const tree = (await createTree(srv.base, owner.token, '小粉')).json.tree;
+    treeId = tree.id;
+    assert.equal((await addWish(srv.base, treeId, visitor.token, '会被一起删掉的祝福')).status, 201);
+    const otherTree = (await createTree(srv.base, other.token, '阿橘')).json.tree;
+
+    // 非树主不能删（404，不泄漏存在性），树必须还在
+    expectError(await api(srv.base, `/api/tree/${treeId}`, { method: 'DELETE', token: other.token }), 404, 'NOT_FOUND', '非树主删树');
+    assert.equal((await getTree(srv.base, treeId)).status, 200, '被拒绝后树应还在');
+    assert.equal((await getTree(srv.base, treeId)).json.tree.total, 1);
+    // 未登录 401 / 不存在的树 404
+    expectError(await api(srv.base, `/api/tree/${treeId}`, { method: 'DELETE' }), 401, 'UNAUTHORIZED', '未登录删树');
+    expectError(await api(srv.base, '/api/tree/nosuch01', { method: 'DELETE', token: owner.token }), 404, 'NOT_FOUND', '删除不存在的树');
+
+    // 树主删除成功
+    const deleted = await api(srv.base, `/api/tree/${treeId}`, { method: 'DELETE', token: owner.token });
+    assert.equal(deleted.status, 200, deleted.text);
+    assert.equal(deleted.json.ok, true);
+    assert.equal(deleted.json.removedWishes, 1, '响应应带上一起删掉的祝福数');
+    assert.equal(deleted.json.trees, 1);
+    assert.equal(deleted.json.wishes, 0);
+    assert.equal(typeof deleted.json.now, 'number');
+
+    // 旧链接 404、/api/my 变 null、重复删 404
+    expectError(await getTree(srv.base, treeId), 404, 'NOT_FOUND', '删除后旧链接');
+    assert.equal((await api(srv.base, '/api/my', { token: owner.token })).json.tree, null, '删除后 /api/my 应为 null');
+    expectError(await api(srv.base, `/api/tree/${treeId}`, { method: 'DELETE', token: owner.token }), 404, 'NOT_FOUND', '重复删树');
+
+    // 两棵树隔离：另一棵完全不受影响
+    assert.equal((await getTree(srv.base, otherTree.id)).json.tree.id, otherTree.id);
+    assert.equal((await api(srv.base, '/api/my', { token: other.token })).json.tree.id, otherTree.id);
+    const health = await api(srv.base, '/api/health');
+    assert.equal(health.json.trees, 1);
+    assert.equal(health.json.wishes, 0);
+
+    // 同一个 cid 可以重新种一棵（新 treeId、空树）
+    const recreated = await createTree(srv.base, owner.token, '小粉');
+    assert.equal(recreated.status, 201, recreated.text);
+    assert.notEqual(recreated.json.tree.id, treeId, '重新种应得到新的 treeId');
+    assert.equal(recreated.json.tree.total, 0);
+    assert.equal(recreated.json.tree.background, 'galaxy');
+    treeId = recreated.json.tree.id;
+
+    await srv.stop();
+    // 点亮后删除 → LOCKED
+    const lit = await startServer({ DATA_DIR: srv.dataDir, LIGHT_AT: '2026-12-05T20:00:00+08:00' });
+    try {
+      expectError(await api(lit.base, `/api/tree/${treeId}`, { method: 'DELETE', token: owner.token }), 409, 'LOCKED', '点亮后删树');
+      assert.equal((await getTree(lit.base, treeId)).status, 200, '点亮后删树被拒绝时树应还在');
+    } finally {
+      await lit.stop();
+    }
+  } finally {
+    await srv.stop();
+  }
+});
+
 test('两树隔离 + 点亮前隐私：ornaments 裸字段、mine 仅本人、绝不泄露他人 wish/name/cid', async () => {
   const nowOverride = '2026-12-10T00:00:00+08:00';
   const srv = await startServer({ NOW_OVERRIDE: nowOverride });

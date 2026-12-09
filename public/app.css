@@ -627,6 +627,96 @@ body.is-locked {
   margin-top: 14px;
 }
 
+/* 重新建树：入口按钮（树页 host-bar / 入口我的树卡片） */
+.rebuild-btn {
+  padding: 6px 10px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-mute);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  box-shadow: none;
+}
+
+.rebuild-btn:hover {
+  color: #e8a3a3;
+  border-color: rgba(228, 120, 120, 0.34);
+  background: rgba(228, 120, 120, 0.08);
+}
+
+.my-tree-actions {
+  flex-wrap: wrap;
+}
+
+.my-tree-actions .rebuild-btn {
+  flex-basis: 100%;
+  justify-content: flex-start;
+  margin-top: 2px;
+}
+
+/* 重新建树确认层 */
+.modal--rebuild {
+  z-index: 60;
+}
+
+.rebuild-panel {
+  width: min(340px, 100%);
+  padding: 28px 22px 20px;
+  text-align: left;
+}
+
+.rebuild-kicker {
+  margin: 0 0 8px;
+  font-family: var(--font-sans);
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  color: var(--ink-mute);
+}
+
+.rebuild-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 20px;
+  line-height: 1.55;
+  letter-spacing: 0.02em;
+  color: var(--ink);
+}
+
+.rebuild-desc {
+  margin: 12px 0 22px;
+  font-size: 12.5px;
+  line-height: 1.9;
+  letter-spacing: 0.02em;
+  color: var(--ink-dim);
+}
+
+.rebuild-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.rebuild-actions .btn {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.btn.btn-danger {
+  border-color: rgba(228, 120, 120, 0.45);
+  background: rgba(228, 120, 120, 0.12);
+  color: #f0b6b6;
+}
+
+.btn.btn-danger:hover {
+  border-color: rgba(228, 120, 120, 0.7);
+  background: rgba(228, 120, 120, 0.2);
+  color: #ffd2d2;
+}
+
+.btn.btn-danger[disabled] {
+  opacity: 0.55;
+}
+
 /* 分享完成层：大标题直接是树名，副标题只留一句提示 */
 #share-done-heading {
   overflow-wrap: anywhere;

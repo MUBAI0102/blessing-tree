@@ -201,6 +201,7 @@ const S = {
 
   currentResult: null,
   shareDoneTree: null,
+  myTreeLit: false,
   selectedShape: 'ball',
   selectedColor: 'gold',
   selectedBackground: 'galaxy',
@@ -651,9 +652,14 @@ function normalizeTreeState(raw) {
 async function fetchMyTree() {
   try {
     const data = await api('/api/my', { auth: true });
-    return { tree: data && data.tree ? normalizeTreeSummary(data.tree) : null, error: null };
+    const now = data && Number.isFinite(Number(data.now)) ? Number(data.now) : Date.now();
+    return {
+      tree: data && data.tree ? normalizeTreeSummary(data.tree) : null,
+      lit: now >= DEFAULT_LIGHT_AT,
+      error: null,
+    };
   } catch (err) {
-    return { tree: null, error: err };
+    return { tree: null, lit: false, error: err };
   }
 }
 
@@ -783,6 +789,7 @@ function fillMyTreeCard(tree) {
   if (el.myTreeCard) el.myTreeCard.hidden = false;
   if (el.landingForm) el.landingForm.hidden = true;
   setLandingCopy(true);
+  updateRebuildEntries();
 }
 
 async function renderLanding(seq) {
@@ -805,12 +812,14 @@ async function renderLanding(seq) {
   const result = await fetchMyTree();
   if (seq !== S.routeSeq) return;
   S.myTree = result.tree || null;
+  S.myTreeLit = Boolean(S.myTree && result.lit);
   if (S.myTree) {
     fillMyTreeCard(S.myTree);
   } else {
     setLandingCopy(false);
     if (el.landingForm) el.landingForm.hidden = false;
   }
+  updateRebuildEntries();
   if (result.error) {
     setLandingError(`没连上服务器：${result.error.message || '稍后再试'}`);
     if (el.landingForm) el.landingForm.hidden = false;
@@ -1025,6 +1034,182 @@ function shareDoneUrl() {
 }
 
 /* ------------------------------------------------------------------ *
+ * 重新建树：删除当前树 → 二次确认 → 回入口重新种
+ * ------------------------------------------------------------------ */
+
+function ensureRebuildButtons() {
+  const hostBar = el.hostBar;
+  if (hostBar && !byId('btn-rebuild')) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'btn-rebuild';
+    btn.className = 'btn btn-ghost btn-sm rebuild-btn';
+    btn.textContent = '重新建树';
+    btn.hidden = true;
+    btn.addEventListener('click', openRebuildConfirm);
+    hostBar.appendChild(btn);
+  }
+  const actions = document.querySelector('#my-tree-card .my-tree-actions');
+  if (actions && !byId('btn-rebuild-landing')) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'btn-rebuild-landing';
+    btn.className = 'btn btn-ghost btn-sm rebuild-btn';
+    btn.textContent = '重新建树';
+    btn.hidden = true;
+    btn.addEventListener('click', openRebuildConfirm);
+    actions.appendChild(btn);
+  }
+}
+
+/** 树页只给树主、且点亮前；入口卡片只在未点亮时显示 */
+function updateRebuildEntries() {
+  const hostBtn = byId('btn-rebuild');
+  if (hostBtn) {
+    const show =
+      isTreePage() &&
+      Boolean(S.tree && S.tree.isOwner) &&
+      !isLit() &&
+      S.reveal === 'idle';
+    hostBtn.hidden = !show;
+    hostBtn.disabled = !show;
+  }
+  const landBtn = byId('btn-rebuild-landing');
+  if (landBtn) {
+    const show = S.route === 'landing' && Boolean(S.myTree) && !S.myTreeLit;
+    landBtn.hidden = !show;
+    landBtn.disabled = !show;
+  }
+}
+
+function currentRebuildTree() {
+  if (isTreePage()) return S.tree;
+  return S.myTree;
+}
+
+function ensureRebuildConfirm() {
+  const existing = byId('rebuild-confirm');
+  if (existing) return existing;
+
+  const wrap = document.createElement('div');
+  wrap.className = 'modal modal--rebuild';
+  wrap.id = 'rebuild-confirm';
+  wrap.hidden = true;
+
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-backdrop';
+  backdrop.setAttribute('data-close', 'rebuild-confirm');
+  wrap.appendChild(backdrop);
+
+  const panel = document.createElement('div');
+  panel.className = 'modal-panel rebuild-panel';
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('aria-modal', 'true');
+  panel.setAttribute('aria-labelledby', 'rebuild-title');
+
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'modal-close';
+  close.setAttribute('data-close', 'rebuild-confirm');
+  close.setAttribute('aria-label', '关闭');
+  close.textContent = '×';
+  panel.appendChild(close);
+
+  const kicker = document.createElement('p');
+  kicker.className = 'rebuild-kicker';
+  kicker.textContent = '重新建树';
+  panel.appendChild(kicker);
+
+  const title = document.createElement('h2');
+  title.className = 'rebuild-title';
+  title.id = 'rebuild-title';
+  title.textContent = '删掉这棵树，重新种一棵？';
+  panel.appendChild(title);
+
+  const desc = document.createElement('p');
+  desc.className = 'rebuild-desc';
+  desc.id = 'rebuild-desc';
+  panel.appendChild(desc);
+
+  const actions = document.createElement('div');
+  actions.className = 'rebuild-actions';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.id = 'btn-rebuild-cancel';
+  cancel.className = 'btn btn-ghost';
+  cancel.setAttribute('data-close', 'rebuild-confirm');
+  cancel.textContent = '再想想';
+  const confirm = document.createElement('button');
+  confirm.type = 'button';
+  confirm.id = 'btn-rebuild-confirm';
+  confirm.className = 'btn btn-danger';
+  confirm.textContent = '删除并重新建树';
+  confirm.addEventListener('click', confirmRebuild);
+  actions.appendChild(cancel);
+  actions.appendChild(confirm);
+  panel.appendChild(actions);
+
+  wrap.appendChild(panel);
+  document.body.appendChild(wrap);
+  return wrap;
+}
+
+function openRebuildConfirm() {
+  const tree = currentRebuildTree();
+  if (!tree || !tree.id) return;
+  if (isTreePage() && (!S.tree || !S.tree.isOwner)) return;
+  if (isTreePage() && (isLit() || S.reveal !== 'idle')) return;
+  if (!isTreePage() && S.myTreeLit) return;
+
+  ensureRebuildConfirm();
+  const total = isTreePage() ? S.total : Number(tree.total) || 0;
+  const desc = byId('rebuild-desc');
+  if (desc) {
+    desc.textContent = total > 0
+      ? `会删除这棵树和树上的 ${total} 个祝福，旧分享链接会立刻失效，删除后无法恢复。`
+      : '会删除这棵树，旧分享链接会立刻失效，删除后无法恢复。';
+  }
+  const confirm = byId('btn-rebuild-confirm');
+  if (confirm) {
+    setBusy(confirm, false);
+    confirm.textContent = '删除并重新建树';
+  }
+  S.rebuildBusy = false;
+  openOverlay('rebuild-confirm');
+}
+
+async function confirmRebuild() {
+  if (S.rebuildBusy) return;
+  const tree = currentRebuildTree();
+  if (!tree || !tree.id) return;
+  const btn = byId('btn-rebuild-confirm');
+  S.rebuildBusy = true;
+  if (btn) setBusy(btn, true, '正在删除…');
+  try {
+    await api(`/api/tree/${encodeURIComponent(tree.id)}`, { method: 'DELETE' });
+    closeOverlay('rebuild-confirm');
+    S.myTree = null;
+    S.myTreeLit = false;
+    S.tree = null;
+    S.treeState = null;
+    S.total = 0;
+    if (el.myTreeCard) el.myTreeCard.hidden = true;
+    toast('已删除，重新种一棵吧');
+    navigate('/', { replace: true });
+  } catch (err) {
+    // 失败（LOCKED / 网络 / 非树主）：保留当前页，回一个 toast
+    closeOverlay('rebuild-confirm');
+    toast((err && err.message) || '删除失败，再试一次', 'error');
+  } finally {
+    S.rebuildBusy = false;
+    if (btn) {
+      setBusy(btn, false);
+      btn.textContent = '删除并重新建树';
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ *
  * 树页 /t/<id>
  * ------------------------------------------------------------------ */
 
@@ -1201,6 +1386,7 @@ function renderTreeChrome() {
   updateOrbitHint();
   if (lit) updateOrnamentLabels();
   else hideOrnamentLabels();
+  updateRebuildEntries();
 }
 
 function setHeroTitle(lit, mine) {
@@ -1582,6 +1768,7 @@ const OVERLAY_FOCUS = {
     const card = byId('wish-card');
     return card ? card.querySelector('.modal-close') : null;
   },
+  'rebuild-confirm': () => byId('btn-rebuild-cancel'),
   wall: () => el.btnWallBack,
 };
 
@@ -2873,6 +3060,7 @@ function init() {
   buildPickers();
   buildLandingBackgroundPicker();
   bindEvents();
+  ensureRebuildButtons();
   // 3D 环绕下挂饰名字标签跟着投影走
   setInterval(updateOrnamentLabels, 130);
 
